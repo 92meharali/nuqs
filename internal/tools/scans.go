@@ -246,6 +246,12 @@ func (m *Scans) run(ctx context.Context, e *entry, valid ValidatedScan) {
 				s.ChecksTotal = ev.Count
 			case engine.CheckDone:
 				s.ChecksDone++
+				if ev.Finding != nil {
+					if s.Report == nil {
+						s.Report = &engine.Report{Targets: s.Targets, Started: s.Started, Hosts: []model.Host{}, Findings: []model.Finding{}, Errors: []engine.CheckError{}}
+					}
+					s.Report.Findings = append(s.Report.Findings, *ev.Finding)
+				}
 			}
 		})
 	})

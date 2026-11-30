@@ -120,9 +120,9 @@
       </div>
       {{end}}
       {{if eq .Status "stopped"}}
-        {{if .Report}}<p class="emptyRow card">Stopped early. Hosts and findings found so far are shown above; the remaining checks didn't run.</p>{{else}}<p class="emptyRow card">Stopped before any host was discovered, so there's nothing to show. <a href="/scans/new">Start a new scan</a></p>{{end}}
+        {{if .Report}}<p class="emptyRow card">Stopped early. Hosts and findings found so far are shown above, the remaining checks didn't run.</p>{{else}}<p class="emptyRow card">Stopped before any host was discovered, so there's nothing to show. <a href="/scans/new">Start a new scan</a></p>{{end}}
       {{end}}
-      {{if eq .Status "running"}}<p class="emptyRow">Hosts and findings show up here when the scan finishes.</p>{{end}}
+      {{if eq .Status "running"}}<p class="emptyRow">Live hosts and findings are appearing above as the scan runs.</p>{{end}}
     </div>
     <aside class="card detailsCard">
       <h2>Scan details</h2>

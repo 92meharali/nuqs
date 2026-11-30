@@ -82,6 +82,7 @@ type Event struct {
 	CheckID    string
 	Count      int
 	Err        error           // set on CheckDone when the check failed
+	Finding    *model.Finding  // set on CheckDone when the check found a vulnerability
 	Progress   ScannerProgress // set on ScanProgress
 }
 
@@ -173,9 +174,10 @@ func (e *Engine) Run(ctx context.Context, targets []string) (*Report, error) {
 	var mu sync.Mutex
 	e.runJobs(ctx, jobs, func(j job, res *check.Result, err error) {
 		mu.Lock()
-		err = e.recordCheck(rep, j, res, err)
+		finding, recordErr := e.recordCheck(rep, j, res, err)
+		err = recordErr
 		mu.Unlock()
-		emit(Event{Kind: CheckDone, Host: j.t.Host, Port: j.t.Service.Port, CheckID: j.c.Info().ID, Err: err})
+		emit(Event{Kind: CheckDone, Host: j.t.Host, Port: j.t.Service.Port, CheckID: j.c.Info().ID, Err: err, Finding: finding})
 	})
 
 	sortReport(rep)
@@ -192,9 +194,10 @@ func (e *Engine) runStreaming(ctx context.Context, targets []string, scanner Str
 	queue := make(chan job)
 	e.startWorkers(ctx, queue, &wg, func(j job, res *check.Result, err error) {
 		mu.Lock()
-		err = e.recordCheck(rep, j, res, err)
+		finding, recordErr := e.recordCheck(rep, j, res, err)
+		err = recordErr
 		mu.Unlock()
-		emit(Event{Kind: CheckDone, Host: j.t.Host, Port: j.t.Service.Port, CheckID: j.c.Info().ID, Err: err})
+		emit(Event{Kind: CheckDone, Host: j.t.Host, Port: j.t.Service.Port, CheckID: j.c.Info().ID, Err: err, Finding: finding})
 	})
 	err := scanner.StreamScan(ctx, targets, func(h model.Host) {
 		mu.Lock()
@@ -241,7 +244,7 @@ func (e *Engine) runStreaming(ctx context.Context, targets []string, scanner Str
 
 // recordCheck applies one check result to the report. The caller serializes access
 // when checks run concurrently.
-func (e *Engine) recordCheck(rep *Report, j job, res *check.Result, err error) error {
+func (e *Engine) recordCheck(rep *Report, j job, res *check.Result, err error) (*model.Finding, error) {
 	in := j.c.Info()
 	conf := model.Confirmed
 	if err == nil && res != nil && res.Confidence != "" {
@@ -252,10 +255,13 @@ func (e *Engine) recordCheck(rep *Report, j job, res *check.Result, err error) e
 	}
 	if err != nil {
 		rep.Errors = append(rep.Errors, CheckError{CheckID: in.ID, Host: j.t.Host, Port: j.t.Service.Port, Error: err.Error()})
+		return nil, err
 	} else if res != nil {
-		rep.Findings = append(rep.Findings, model.Finding{ID: model.FindingID(j.t.Host, in.ID, j.t.Service.Port, j.t.Service.Protocol), CheckID: in.ID, Title: in.Title, Severity: in.Severity, Confidence: conf, Host: j.t.Host, Port: j.t.Service.Port, Protocol: j.t.Service.Protocol, Evidence: res.Evidence, Fix: in.Fix})
+		finding := model.Finding{ID: model.FindingID(j.t.Host, in.ID, j.t.Service.Port, j.t.Service.Protocol), CheckID: in.ID, Title: in.Title, Severity: in.Severity, Confidence: conf, Host: j.t.Host, Port: j.t.Service.Port, Protocol: j.t.Service.Protocol, Evidence: res.Evidence, Fix: in.Fix}
+		rep.Findings = append(rep.Findings, finding)
+		return &finding, nil
 	}
-	return err
+	return nil, nil
 }
 
 // runJobs runs every job on a fixed pool of workers and calls done for each.
