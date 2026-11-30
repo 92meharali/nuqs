@@ -8,7 +8,7 @@
 │ Home         ├──────────────────────────────────────────────┤
 │ Scans        │ Target                                       │
 │ Checks       │ ┌──────────────────────────────────────┐     │
-│ Settings     │ │ 127.0.0.1, CIDR, range or hostname  │      │
+│ Settings     │ │ 127.0.0.1, CIDR, range or hostname   │     │
 │              │ └──────────────────────────────────────┘     │
 │              │ ✓ Target is inside the allowed scope         │
 │              │                                              │

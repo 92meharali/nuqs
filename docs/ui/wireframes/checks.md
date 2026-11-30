@@ -13,3 +13,5 @@
 │              │ Looks for absent HTTP response headers     │
 └──────────────┴────────────────────────────────────────────┘
 ```
+
+Each card opens the [check detail](check-detail.md) page at `/checks/{id}`.
