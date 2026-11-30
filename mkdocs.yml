@@ -40,6 +40,7 @@ nav:
   - Web UI:
       - Overview: ui/index.md
       - Pages: ui/pages.md
+      - Wireframes: ui/wireframes/README.md
       - How we build it: ui/building.md
   - Plan:
       - Roadmap (4 months): roadmap.md
