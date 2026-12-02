@@ -72,7 +72,7 @@
             <td><span class="badge {{badgeClass .Severity}}">{{.Severity}}</span></td>
             <td>
               <details class="fixDetails">
-                <summary><strong>{{.Title}}</strong></summary>
+                <summary><strong>{{.Title}}</strong>{{if .KEV}} <span class="badge critical" title="Fixes a CVE attackers are using right now">known exploited</span>{{end}}</summary>
                 {{$sharedFix := .SharedFix}}{{if $sharedFix}}<div>
                   <p>{{$sharedFix}}</p><button type="button" class="copy" data-fix="{{$sharedFix}}">Copy fix</button>
                   <p><strong>Check-specific guidance</strong></p>
@@ -109,6 +109,14 @@
             <option value="inferred"{{if eq .Filters.Confidence "inferred"}} selected{{end}}>Inferred</option>
           </select>
         </label>
+        <label class="filter{{if .Filters.Kind}} on{{end}}"><span>Type</span>
+          <select name="kind">
+            <option value="">All</option>
+            <option value="exploited"{{if eq .Filters.Kind "exploited"}} selected{{end}}>Known exploited</option>
+            <option value="cve"{{if eq .Filters.Kind "cve"}} selected{{end}}>CVEs</option>
+            <option value="check"{{if eq .Filters.Kind "check"}} selected{{end}}>Checks</option>
+          </select>
+        </label>
         <noscript><button type="submit">Apply</button></noscript>
         {{if .Filters.Active}}<a class="clearFilters" href="/scans/{{.ID}}?tab=vulns" title="Clear filters" aria-label="Clear filters"><svg aria-hidden="true" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m7 7 10 10M17 7 7 17"/></svg>Clear</a>
         <span class="findingMatchCount">Showing {{len .Vulns}} of {{.TotalVulns}}</span>{{end}}
@@ -118,7 +126,7 @@
           <thead><tr><th class="narrow">Severity</th><th class="wide">Name</th><th>Hosts</th></tr></thead>
           <tbody>{{$id := .ID}}{{$filters := .Filters.DetailQuery}}{{range .Vulns}}<tr class="rowLink">
             <td><span class="badge {{badgeClass .Severity}}">{{.Severity}}</span></td>
-            <td><a href="/scans/{{$id}}/vulns/{{.CheckID}}{{$filters}}"><strong>{{.Title}}</strong></a><small class="mono">{{.CheckID}}</small></td>
+            <td><a href="/scans/{{$id}}/vulns/{{.CheckID}}{{$filters}}"><strong>{{.Title}}</strong></a>{{if .KEV}} <span class="badge critical" title="On CISA's list of vulnerabilities attackers are using right now">known exploited</span>{{end}}<small class="mono">{{.CheckID}}</small></td>
             <td>{{.Hosts}}</td>
           </tr>{{end}}</tbody>
         </table>{{else}}<p class="emptyRow">{{if .Filters.Active}}No findings match these filters.{{else}}Nothing found. Every check that ran came back clean.{{end}}</p>{{end}}

@@ -10,12 +10,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nuqs-org/nuqs/checks"
 	"github.com/nuqs-org/nuqs/checks/telnet"
+	"github.com/nuqs-org/nuqs/internal/advisory"
 	"github.com/nuqs-org/nuqs/internal/check"
 	"github.com/nuqs-org/nuqs/internal/diff"
 	"github.com/nuqs-org/nuqs/internal/model"
@@ -601,4 +604,131 @@ func TestUseMyNetwork(t *testing.T) {
 		t.Error("inside the scope there should be a use my network button")
 	}
 	mustContain(t, "scope hint", body, "You can scan 192.168.0.0/16.")
+}
+
+// cveXML is a host running an OpenSSH that the test CVE data affects.
+const cveXML = `<nmaprun><host><status state="up"/><address addr="127.0.0.1" addrtype="ipv4"/><ports>
+<port protocol="tcp" portid="22"><state state="open"/><service name="ssh" product="OpenSSH" version="8.9p1" method="probed"><cpe>cpe:/a:openbsd:openssh:8.9p1</cpe></service></port>
+<port protocol="tcp" portid="23"><state state="open"/><service name="telnet" method="probed"/></port>
+</ports></host></nmaprun>`
+
+func TestCVEFindings(t *testing.T) {
+	h := newTestWeb(t, &fakeRunner{xml: cveXML})
+	h.Service.DataDir = t.TempDir()
+	if _, _, err := (&advisory.Updater{Dir: h.Service.DataDir}).Import("../advisory/testdata/feeds"); err != nil {
+		t.Fatal(err)
+	}
+	scan := startAndWait(t, h, "CVE box")
+
+	_, body := get(t, h, "/scans/"+scan.ID+"?tab=vulns")
+	mustContain(t, "vulnerabilities tab", body, "CVE-2024-6387 in OpenSSH", "known exploited")
+	if strings.Index(body, "CVE-2024-6387") > strings.Index(body, "Unencrypted Telnet") {
+		t.Error("known exploited CVEs should be listed first")
+	}
+	_, body = get(t, h, "/scans/"+scan.ID+"?tab=fixes")
+	mustContain(t, "fixes tab", body, "Upgrade OpenSSH", `title="Fixes a CVE attackers are using right now">known exploited`)
+	if strings.Index(body, "Upgrade OpenSSH") > strings.Index(body, "Unencrypted Telnet") {
+		t.Error("fixes for known exploited CVEs should be listed first")
+	}
+	_, body = get(t, h, "/scans/"+scan.ID+"/hosts/127.0.0.1")
+	mustContain(t, "host page", body, "CVE-2024-6387 in OpenSSH", "known exploited")
+
+	for kind, want := range map[string][2]bool{"exploited": {true, false}, "cve": {true, false}, "check": {false, true}} {
+		_, body = get(t, h, "/scans/"+scan.ID+"?tab=vulns&kind="+kind)
+		if strings.Contains(body, "CVE-2024-6387 in OpenSSH") != want[0] || strings.Contains(body, "Unencrypted Telnet") != want[1] {
+			t.Errorf("type filter %s: CVE %v, telnet %v", kind, !want[0], !want[1])
+		}
+		mustContain(t, "type filter "+kind, body, `value="`+kind+`" selected`, "Showing 1 of 2")
+	}
+	if _, body = get(t, h, "/scans/"+scan.ID+"/vulns/CVE-2024-6387?kind=check"); !strings.Contains(body, "No findings match these filters.") {
+		t.Error("the type filter should apply on the finding page too")
+	}
+
+	_, body = get(t, h, "/checks")
+	mustContain(t, "check library", body, "Known CVEs", "<strong>5 known CVEs</strong>", "CVEs (NVD)", "Known exploited list (CISA)", `id="rematchCVEs"`)
+
+	code, body := get(t, h, "/scans/"+scan.ID+"/vulns/CVE-2024-6387")
+	if code != http.StatusOK {
+		t.Fatalf("CVE finding page: %d", code)
+	}
+	mustContain(t, "CVE finding page", body, "known exploited", "60.5% chance of exploit", "A signal handler race condition",
+		"nvd.nist.gov/vuln/detail/CVE-2024-6387", `href="/checks/CVE-2024-6387"`, "Upgrade OpenSSH to 9.8 or later.")
+
+	code, body = get(t, h, "/checks/CVE-2024-6387")
+	if code != http.StatusOK {
+		t.Fatalf("CVE check page: %d", code)
+	}
+	mustContain(t, "CVE check page", body, "A signal handler race condition", "openbsd:openssh")
+}
+
+func TestGroupByFixCVEs(t *testing.T) {
+	findings := []model.Finding{
+		{CheckID: "CVE-2024-6387", Title: "CVE-2024-6387 in OpenSSH", Severity: model.High, Host: "a", Fix: "Upgrade OpenSSH to 9.8 or later.", Remediation: "Upgrade OpenSSH"},
+		{CheckID: "CVE-2023-38408", Title: "CVE-2023-38408 in OpenSSH", Severity: model.Critical, Host: "b", Fix: "Upgrade OpenSSH to 9.3p2 or later.", Remediation: "Upgrade OpenSSH"},
+	}
+	rows := groupByFix(findings, nil)
+	if len(rows) != 1 || rows[0].Title != "Upgrade OpenSSH" || rows[0].Findings != 2 || rows[0].Hosts != 2 || rows[0].Severity != "critical" || len(rows[0].Instructions) != 2 {
+		t.Fatalf("one upgrade should fix every CVE of a product: %+v", rows)
+	}
+}
+
+func TestCheckLibraryWithoutCVEData(t *testing.T) {
+	h := newTestWeb(t, &fakeRunner{xml: cveXML})
+	h.Service.DataDir = t.TempDir()
+	_, body := get(t, h, "/checks")
+	mustContain(t, "check library", body, "No CVE data yet. Run")
+	if strings.Contains(body, `id="rematchCVEs"`) {
+		t.Error("no retro-scan button without CVE data")
+	}
+}
+
+func TestCVELibrary(t *testing.T) {
+	h := newTestWeb(t, &fakeRunner{xml: cveXML})
+	h.Service.DataDir = t.TempDir()
+	code, body := get(t, h, "/cves")
+	if code != http.StatusOK || !strings.Contains(body, "No CVE data yet.") || strings.Contains(body, `id="cveSearch"`) {
+		t.Fatalf("no data: %d", code)
+	}
+	if _, _, err := (&advisory.Updater{Dir: h.Service.DataDir}).Import("../advisory/testdata/feeds"); err != nil {
+		t.Fatal(err)
+	}
+
+	_, body = get(t, h, "/cves")
+	mustContain(t, "CVE library", body, "these 5 known CVEs", `id="cveSearch"`, `href="/checks/CVE-2024-6387"`, "high 8.1", "known exploited",
+		"A signal handler race condition", "openssh · 60.5% chance of exploit · 2024", "Showing 1–5 of 5", `aria-current="page"`, "CVE library")
+	_, body = get(t, h, "/partials/cves?q=nginx")
+	mustContain(t, "search", body, "CVE-2021-23017", "Showing 1–1 of 1 matching (5 in total)")
+	if strings.Contains(body, "CVE-2024-6387") || strings.Contains(body, "<html") {
+		t.Errorf("search should only return the matching cards:\n%s", body)
+	}
+	_, body = get(t, h, "/cves?exploited=1&severity=high&sort=epss")
+	mustContain(t, "filters", body, `name="exploited" value="1" checked`, `value="high" selected`, `value="epss" selected`, "CVE-2024-6387", "CVE-2021-23017")
+	_, body = get(t, h, "/partials/cves?q=nothing-like-this")
+	mustContain(t, "no match", body, "No CVEs match this search.")
+
+	old := tools.CVEPageSize
+	tools.CVEPageSize = 2
+	t.Cleanup(func() { tools.CVEPageSize = old })
+	_, body = get(t, h, "/cves?page=2&sort=newest")
+	mustContain(t, "paging", body, "Showing 3–4 of 5", "Page 2 of 3", `href="/cves?sort=newest"`, `href="/cves?page=3&amp;sort=newest"`, `hx-get="/partials/cves?page=3&amp;sort=newest"`)
+
+	_, body = get(t, h, "/checks/CVE-2024-6387")
+	mustContain(t, "CVE page", body, `href="/cves"`, "CVE library")
+	_, body = get(t, h, "/checks")
+	mustContain(t, "check library", body, `href="/cves">Browse all 5 CVEs`)
+
+	if err := os.WriteFile(filepath.Join(h.Service.DataDir, advisory.FileName), []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/cves", "/partials/cves"} {
+		if code, _ := get(t, h, path); code != http.StatusInternalServerError {
+			t.Errorf("%s with broken data: %d", path, code)
+		}
+	}
+	if productList([]string{"a", "b"}, 3) != "a, b" || productList([]string{"a", "b", "c", "d", "e"}, 3) != "a, b, c +2 more" {
+		t.Error("productList")
+	}
+	if shorten("short", 10) != "short" || shorten("one two three four", 9) != "one two…" || shorten("abcdefghijklmnop", 6) != "abcdef…" {
+		t.Error("shorten")
+	}
 }

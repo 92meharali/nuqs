@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nuqs-org/nuqs/internal/advisory"
 	"github.com/nuqs-org/nuqs/internal/auth"
 	"github.com/nuqs-org/nuqs/internal/check"
 	"github.com/nuqs-org/nuqs/internal/diff"
@@ -42,7 +43,7 @@ var severityLevels = []string{"critical", "high", "medium", "low", "info"}
 const cspPolicy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'"
 
 // pages are the full workspace pages, each filling the "content" block of layout.html.
-var pages = []string{"scans.html", "new.html", "settings.html", "scan.html", "host.html", "finding.html", "checks.html", "check.html", "users.html"}
+var pages = []string{"scans.html", "new.html", "settings.html", "scan.html", "host.html", "finding.html", "checks.html", "check.html", "cves.html", "users.html"}
 
 // authPages are standalone screens rendered without workspace chrome.
 var authPages = []string{"setup.html", "login.html", "reset_password.html"}
@@ -78,8 +79,18 @@ func New(svc *tools.Service, scans *tools.Scans, addr string) (*Handler, error) 
 		"firstLine":  firstLine,
 		"lines":      splitLines,
 		"refHost":    refHost,
+		"percent":    func(f float64) string { return strconv.FormatFloat(f*100, 'f', 1, 64) + "%" },
+		"shorten":    shorten,
+		"products":   productList,
+		"add":        func(a, b int) int { return a + b },
+		"sub":        func(a, b int) int { return a - b },
+		// cveLink is a link to another page of a CVE library search. The
+		// query comes from url.Values.Encode, so it's already escaped.
+		"cveLink": func(path string, p tools.CVEPage, page int) template.URL {
+			return template.URL(path + "?" + p.Link(page)) //nolint:gosec // built by url.Values.Encode
+		},
 	}
-	base, err := template.New("").Funcs(funcs).ParseFS(assets, "templates/layout.html", "templates/parts.html", "templates/checks_library.html")
+	base, err := template.New("").Funcs(funcs).ParseFS(assets, "templates/layout.html", "templates/parts.html", "templates/checks_library.html", "templates/cves_list.html")
 	if err != nil {
 		return nil, fmt.Errorf("web: parse templates: %w", err)
 	}
@@ -153,6 +164,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /scans/{id}/vulns/{check}", h.findingPage)
 	mux.HandleFunc("GET /checks", h.checksPage)
 	mux.HandleFunc("GET /checks/{id}", h.checkPage)
+	mux.HandleFunc("GET /cves", h.cvesPage)
+	mux.HandleFunc("GET /partials/cves", h.cvesPartial)
 	mux.HandleFunc("GET /partials/checks", h.checksPartial)
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/static/nuqs-logo.png", http.StatusMovedPermanently)
@@ -201,6 +214,8 @@ type page struct {
 type checksLibrary struct {
 	Checks   []tools.CheckInfo
 	Severity string
+	CVEs     int                        // known CVEs in the CVE data, 0 before "nuqs update"
+	CVEData  map[string]advisory.Source // when each source was last updated
 }
 
 func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, p page) {
@@ -413,14 +428,16 @@ type vulnRow struct {
 	Title    string
 	Severity string
 	Hosts    int
+	KEV      bool // a CVE on CISA's known exploited list
 }
 
 type findingFilters struct {
 	Severity   string
 	Confidence model.Confidence
+	Kind       string // "exploited" (known exploited CVEs), "cve" or "check", empty for all
 }
 
-func (f findingFilters) Active() bool { return f.Severity != "" || f.Confidence != "" }
+func (f findingFilters) Active() bool { return f.Severity != "" || f.Confidence != "" || f.Kind != "" }
 
 func readFindingFilters(query url.Values) findingFilters {
 	var filters findingFilters
@@ -430,12 +447,17 @@ func readFindingFilters(query url.Values) findingFilters {
 	if confidence := model.Confidence(query.Get("confidence")); confidence.Valid() {
 		filters.Confidence = confidence
 	}
+	if kind := query.Get("kind"); kind == "exploited" || kind == "cve" || kind == "check" {
+		filters.Kind = kind
+	}
 	return filters
 }
 
 func (f findingFilters) matches(finding model.Finding) bool {
+	isCVE := advisory.IsCVE(finding.CheckID)
 	return (f.Severity == "" || finding.Severity.String() == f.Severity) &&
-		(f.Confidence == "" || finding.Confidence == f.Confidence)
+		(f.Confidence == "" || finding.Confidence == f.Confidence) &&
+		(f.Kind == "" || f.Kind == "exploited" && finding.KEV || f.Kind == "cve" && isCVE || f.Kind == "check" && !isCVE)
 }
 
 func (f findingFilters) DetailQuery() string {
@@ -448,6 +470,9 @@ func (f findingFilters) DetailQuery() string {
 	}
 	if f.Confidence != "" {
 		query.Set("confidence", string(f.Confidence))
+	}
+	if f.Kind != "" {
+		query.Set("kind", f.Kind)
 	}
 	return "?" + query.Encode()
 }
@@ -465,6 +490,7 @@ func groupFindings(findings []model.Finding, filters findingFilters) []vulnRow {
 			row = &vulnRow{CheckID: f.CheckID, Title: f.Title, Severity: f.Severity.String()}
 			byCheck[f.CheckID] = row
 		}
+		row.KEV = row.KEV || f.KEV
 		key := checkHost{f.CheckID, f.Host}
 		if !seen[key] {
 			row.Hosts++
@@ -476,9 +502,21 @@ func groupFindings(findings []model.Finding, filters findingFilters) []vulnRow {
 		rows = append(rows, *row)
 	}
 	slices.SortFunc(rows, func(a, b vulnRow) int {
-		return cmp.Or(cmp.Compare(severityRank(a.Severity), severityRank(b.Severity)), cmp.Compare(a.Title, b.Title), cmp.Compare(a.CheckID, b.CheckID))
+		return cmp.Or(kevFirst(a.KEV, b.KEV), cmp.Compare(severityRank(a.Severity), severityRank(b.Severity)), cmp.Compare(a.Title, b.Title), cmp.Compare(a.CheckID, b.CheckID))
 	})
 	return rows
+}
+
+// kevFirst sorts known exploited CVEs before everything else.
+func kevFirst(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return -1
+	default:
+		return 1
+	}
 }
 
 type fixInstruction struct {
@@ -486,6 +524,7 @@ type fixInstruction struct {
 }
 
 type fixRow struct {
+	KEV          bool // one of its findings is a known exploited CVE
 	SharedFix    string
 	Title        string
 	Severity     string
@@ -512,6 +551,11 @@ func groupByFix(findings []model.Finding, checks []check.Check) []fixRow {
 	for _, finding := range findings {
 		info := metadata[finding.CheckID]
 		key := fixKey{remediation: info.RemediationID}
+		if key.remediation == "" && finding.Remediation != "" {
+			// CVE findings: one upgrade fixes every CVE of a product.
+			key.remediation = "cve:" + finding.Remediation
+			info.RemediationTitle = finding.Remediation
+		}
 		if key.remediation == "" {
 			key.check = finding.CheckID
 		}
@@ -525,6 +569,7 @@ func groupByFix(findings []model.Finding, checks []check.Check) []fixRow {
 			groups[key] = g
 		}
 		g.highest = max(g.highest, finding.Severity)
+		g.row.KEV = g.row.KEV || finding.KEV
 		g.row.Findings++
 		g.hosts[finding.Host] = true
 		instruction := fixInstruction{CheckID: finding.CheckID, Title: finding.Title, Text: finding.Fix}
@@ -543,7 +588,7 @@ func groupByFix(findings []model.Finding, checks []check.Check) []fixRow {
 		rows = append(rows, g.row)
 	}
 	slices.SortFunc(rows, func(a, b fixRow) int {
-		return cmp.Or(cmp.Compare(severityRank(a.Severity), severityRank(b.Severity)),
+		return cmp.Or(kevFirst(a.KEV, b.KEV), cmp.Compare(severityRank(a.Severity), severityRank(b.Severity)),
 			cmp.Compare(a.Title, b.Title), cmp.Compare(a.Instructions[0].CheckID, b.Instructions[0].CheckID))
 	})
 	return rows
@@ -791,6 +836,8 @@ type findingData struct {
 	Fix           string
 	Looks         string // what the check looks at, like "ports 23 · telnet"
 	References    []check.Reference
+	KEV           bool    // a CVE on CISA's known exploited list
+	EPSS          float64 // a CVE's chance of exploitation in the next 30 days, 0 to 1
 	Instances     []findingInstance
 	Timelines     []diff.Timeline
 	ReopenedHosts []string
@@ -817,6 +864,7 @@ func (h *Handler) findingPage(w http.ResponseWriter, r *http.Request) {
 		if data.Title == "" || filters.matches(f) {
 			data.Title, data.Severity, data.Fix = f.Title, f.Severity.String(), f.Fix
 		}
+		data.KEV, data.EPSS = data.KEV || f.KEV, max(data.EPSS, f.EPSS)
 		if filters.matches(f) {
 			data.Instances = append(data.Instances, findingInstance{
 				Finding:       f,
@@ -877,7 +925,11 @@ func (h *Handler) findingPage(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) checksPage(w http.ResponseWriter, r *http.Request) {
 	severity := r.URL.Query().Get("severity")
-	h.render(w, r, "checks.html", page{Title: "Check library", Nav: "checks", Crumbs: []crumb{{Label: "Check library"}}, Data: checksLibrary{Checks: h.Service.FilterChecksWithSeverity(r.URL.Query().Get("q"), severity), Severity: severity}})
+	data := checksLibrary{Checks: h.Service.FilterChecksWithSeverity(r.URL.Query().Get("q"), severity), Severity: severity}
+	if db, err := h.Service.Advisories(); err == nil && db != nil {
+		data.CVEs, data.CVEData = db.Len(), db.Sources
+	}
+	h.render(w, r, "checks.html", page{Title: "Check library", Nav: "checks", Crumbs: []crumb{{Label: "Check library"}}, Data: data})
 }
 
 func (h *Handler) checkPage(w http.ResponseWriter, r *http.Request) {
@@ -886,12 +938,69 @@ func (h *Handler) checkPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	h.render(w, r, "check.html", page{
-		Title:  c.Title,
-		Nav:    "checks",
-		Crumbs: []crumb{{Label: "Check library", Href: "/checks"}, {Label: c.Title}},
-		Data:   c,
-	})
+	nav, crumbs := "checks", []crumb{{Label: "Check library", Href: "/checks"}, {Label: c.Title}}
+	if advisory.IsCVE(c.ID) {
+		nav, crumbs = "cves", []crumb{{Label: "CVE library", Href: "/cves"}, {Label: c.Title}}
+	}
+	h.render(w, r, "check.html", page{Title: c.Title, Nav: nav, Crumbs: crumbs, Data: c})
+}
+
+// --- CVE library ---
+
+func readCVEQuery(q url.Values) tools.CVEQuery {
+	query := tools.CVEQuery{Text: strings.TrimSpace(q.Get("q")), Exploited: q.Get("exploited") == "1"}
+	if sev, err := model.ParseSeverity(q.Get("severity")); err == nil {
+		query.Severity = sev.String()
+	}
+	if s := q.Get("sort"); s == "newest" || s == "epss" {
+		query.Sort = s
+	}
+	query.Page, _ = strconv.Atoi(q.Get("page"))
+	return query
+}
+
+func (h *Handler) cvesPage(w http.ResponseWriter, r *http.Request) {
+	p, err := h.Service.SearchCVEs(readCVEQuery(r.URL.Query()))
+	if err != nil {
+		http.Error(w, "Couldn't read the CVE data: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	h.render(w, r, "cves.html", page{Title: "CVE library", Nav: "cves", Crumbs: []crumb{{Label: "CVE library"}}, Data: p})
+}
+
+func (h *Handler) cvesPartial(w http.ResponseWriter, r *http.Request) {
+	p, err := h.Service.SearchCVEs(readCVEQuery(r.URL.Query()))
+	if err != nil {
+		http.Error(w, "Couldn't read the CVE data.", http.StatusInternalServerError)
+		return
+	}
+	var buf bytes.Buffer
+	if err := h.parts.ExecuteTemplate(&buf, "cves_list.html", p); err != nil {
+		http.Error(w, "template error", http.StatusInternalServerError)
+		return
+	}
+	writeHTML(w, buf.Bytes())
+}
+
+// productList joins the first max products and says how many more there are.
+func productList(products []string, max int) string {
+	if len(products) <= max {
+		return strings.Join(products, ", ")
+	}
+	return fmt.Sprintf("%s +%d more", strings.Join(products[:max], ", "), len(products)-max)
+}
+
+// shorten cuts text to about n characters at a word boundary.
+func shorten(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= n {
+		return s
+	}
+	cut := strings.LastIndex(s[:n], " ")
+	if cut < n/2 {
+		cut = n
+	}
+	return strings.TrimRight(s[:cut], ",.;:") + "…"
 }
 
 func (h *Handler) checksPartial(w http.ResponseWriter, r *http.Request) {
