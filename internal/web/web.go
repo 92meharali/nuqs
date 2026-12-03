@@ -547,7 +547,62 @@ type fixRow struct {
 	Severity     string
 	Findings     int
 	Hosts        int
+	HostList     []string // sorted
+	SameHosts    bool     // every item is on all of HostList, so hosts are shown once
 	Instructions []fixInstruction
+	Steps        []fixStep // what to do, each text once
+	Items        []fixItem // what it fixes, most urgent first
+}
+
+// fixStep is one thing to do.
+type fixStep struct {
+	Text string
+	For  string // which findings it's for, when a fix has more than one step
+}
+
+// fixItem is one vulnerability a fix gets rid of, and where.
+type fixItem struct {
+	CheckID, Title, Severity string
+	KEV                      bool
+	Hosts                    []string
+	rank                     model.Severity
+}
+
+// fixSteps turns a group's instructions into steps, each text once. Most
+// groups have one: every CVE in a package has the same upgrade.
+func fixSteps(row fixRow) []fixStep {
+	var steps []fixStep
+	if row.SharedFix != "" {
+		steps = append(steps, fixStep{Text: row.SharedFix})
+	}
+	var texts []string
+	titles := map[string][]string{}
+	for _, in := range row.Instructions {
+		if in.Text == "" || in.Text == row.SharedFix {
+			continue
+		}
+		if titles[in.Text] == nil {
+			texts = append(texts, in.Text)
+		}
+		titles[in.Text] = append(titles[in.Text], in.Title)
+	}
+	label := len(texts) > 1 || len(steps) > 0
+	for _, t := range texts {
+		step := fixStep{Text: t}
+		if label {
+			step.For = strings.Join(shortList(titles[t], 3), ", ")
+		}
+		steps = append(steps, step)
+	}
+	return steps
+}
+
+// shortList keeps the first n and says how many more there are.
+func shortList(items []string, n int) []string {
+	if len(items) <= n {
+		return items
+	}
+	return append(slices.Clone(items[:n]), fmt.Sprintf("%d more", len(items)-n))
 }
 
 func groupByFix(findings []model.Finding, checks []check.Check) []fixRow {
@@ -563,6 +618,7 @@ func groupByFix(findings []model.Finding, checks []check.Check) []fixRow {
 		highest      model.Severity
 		hosts        map[string]bool
 		instructions map[fixInstruction]bool
+		items        map[string]*fixItem
 	}
 	groups := map[fixKey]*group{}
 	for _, finding := range findings {
@@ -582,13 +638,23 @@ func groupByFix(findings []model.Finding, checks []check.Check) []fixRow {
 			if title == "" {
 				title = finding.Title
 			}
-			g = &group{row: fixRow{Title: title, SharedFix: info.RemediationFix}, highest: finding.Severity, hosts: map[string]bool{}, instructions: map[fixInstruction]bool{}}
+			g = &group{row: fixRow{Title: title, SharedFix: info.RemediationFix}, highest: finding.Severity, hosts: map[string]bool{}, instructions: map[fixInstruction]bool{}, items: map[string]*fixItem{}}
 			groups[key] = g
 		}
 		g.highest = max(g.highest, finding.Severity)
 		g.row.KEV = g.row.KEV || finding.KEV
 		g.row.Findings++
 		g.hosts[finding.Host] = true
+		item := g.items[finding.CheckID]
+		if item == nil {
+			item = &fixItem{CheckID: finding.CheckID, Title: finding.Title, rank: finding.Severity}
+			g.items[finding.CheckID] = item
+		}
+		item.rank = max(item.rank, finding.Severity)
+		item.KEV = item.KEV || finding.KEV
+		if !slices.Contains(item.Hosts, finding.Host) {
+			item.Hosts = append(item.Hosts, finding.Host)
+		}
 		instruction := fixInstruction{CheckID: finding.CheckID, Title: finding.Title, Text: finding.Fix}
 		if !g.instructions[instruction] {
 			g.instructions[instruction] = true
@@ -599,9 +665,23 @@ func groupByFix(findings []model.Finding, checks []check.Check) []fixRow {
 	for _, g := range groups {
 		g.row.Severity = g.highest.String()
 		g.row.Hosts = len(g.hosts)
+		for h := range g.hosts {
+			g.row.HostList = append(g.row.HostList, h)
+		}
+		slices.Sort(g.row.HostList)
+		for _, item := range g.items {
+			item.Severity = item.rank.String()
+			slices.Sort(item.Hosts)
+			g.row.Items = append(g.row.Items, *item)
+		}
+		slices.SortFunc(g.row.Items, func(a, b fixItem) int {
+			return cmp.Or(kevFirst(a.KEV, b.KEV), cmp.Compare(b.rank, a.rank), cmp.Compare(a.Title, b.Title))
+		})
 		slices.SortFunc(g.row.Instructions, func(a, b fixInstruction) int {
 			return cmp.Or(cmp.Compare(a.Title, b.Title), cmp.Compare(a.CheckID, b.CheckID), cmp.Compare(a.Text, b.Text))
 		})
+		g.row.SameHosts = !slices.ContainsFunc(g.row.Items, func(it fixItem) bool { return len(it.Hosts) != len(g.row.HostList) })
+		g.row.Steps = fixSteps(g.row)
 		rows = append(rows, g.row)
 	}
 	slices.SortFunc(rows, func(a, b fixRow) int {
