@@ -108,8 +108,11 @@ type Scans struct {
 	Service *Service
 	// Store saves scans. Nil keeps them in memory only, like in tests.
 	Store *store.Store
-	// Keep is how many scans to remember. 0 means 50.
+	// Keep is how many recent scans to keep in the in-memory list. 0 means 50.
 	Keep int
+	// KeepSaved is how many finished scans to keep in Store, deleting the oldest
+	// ones after a new scan finishes. 0 means keep all saved scans.
+	KeepSaved int
 
 	mu     sync.Mutex
 	list   []*entry // newest first
@@ -300,6 +303,10 @@ func (m *Scans) run(ctx context.Context, e *entry, valid ValidatedScan) {
 	}
 	if saveErr := m.save(done); saveErr != nil {
 		done.Error = strings.TrimSpace(done.Error + " This scan couldn't be saved (" + saveErr.Error() + "), so it'll be gone after a restart.")
+	} else if m.Store != nil && m.KeepSaved > 0 {
+		if pruned, err := m.Store.Prune(m.KeepSaved); err == nil && pruned > 0 {
+			_ = m.sync()
+		}
 	}
 	m.update(e, func(s *Scan) { *s = done })
 }
