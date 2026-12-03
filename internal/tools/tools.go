@@ -280,7 +280,7 @@ func (s *Service) ValidateScan(req ScanRequest) (ValidatedScan, error) {
 					}
 				}
 				return ValidatedScan{}, &ValidationError{
-					Message: fmt.Sprintf("Target %q is outside the allowed scope (%s). Restart with --allow to expand it.", spec, FormatAllowedScope(s.AllowedScope)),
+					Message: fmt.Sprintf("Target %q is outside the allowed scope (this computer and %s). Restart with --allow to expand it.", spec, FormatAllowedScope(s.AllowedScope)),
 				}
 			}
 		}
@@ -570,10 +570,11 @@ func FormatAllowedScope(allowed []netip.Prefix) string {
 }
 
 // TargetAllowed reports whether a cleaned target spec falls within allowed.
-// When allowed is empty, only IPv4 loopback addresses and ranges (127.0.0.0/8) are permitted.
+// This computer (IPv4 loopback, 127.0.0.0/8) is always allowed, --allow adds
+// networks to it.
 func TargetAllowed(spec string, allowed []netip.Prefix) bool {
-	if len(allowed) == 0 {
-		return isLoopbackTarget(spec)
+	if isLoopbackTarget(spec) {
+		return true
 	}
 	if prefix, err := netip.ParsePrefix(spec); err == nil {
 		for _, a := range allowed {

@@ -262,6 +262,10 @@ func TestAllowedScope(t *testing.T) {
 	if TargetAllowed("10.0.0.6", allowed) || TargetAllowed("192.168.0.0/16", allowed) || TargetAllowed("example.com", allowed) {
 		t.Fatal("expected out-of-scope targets to be rejected")
 	}
+	// This computer stays allowed when --allow adds networks, so the lab still works.
+	if !TargetAllowed("127.0.0.1", allowed) || !TargetAllowed("127.0.0.0/24", allowed) || TargetAllowed("0.0.0.0/0", allowed) {
+		t.Fatal("loopback must stay allowed next to --allow, and nothing more")
+	}
 
 	if _, err := ParseAllowedScope("not-an-ip"); err == nil {
 		t.Fatal("expected error for invalid allowed target")

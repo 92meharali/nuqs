@@ -608,7 +608,7 @@ func TestUseMyNetwork(t *testing.T) {
 	if !strings.Contains(body, `data-network="192.168.1.0/24"`) || strings.Contains(body, "nuqs serve --allow") {
 		t.Error("inside the scope there should be a use my network button")
 	}
-	mustContain(t, "scope hint", body, "You can scan 192.168.0.0/16.")
+	mustContain(t, "scope hint", body, "You can scan this computer (127.0.0.1) and 192.168.0.0/16.")
 }
 
 // cveXML is a host running an OpenSSH that the test CVE data affects.

@@ -384,7 +384,7 @@ func (h *Handler) settingsPage(w http.ResponseWriter, r *http.Request) {
 		Privileged:      h.Service.CanSendRaw(),
 	}
 	if scope := tools.FormatAllowedScope(h.Service.AllowedScope); scope != "" {
-		data.ScopeHint = "You can scan " + scope + "."
+		data.ScopeHint = "You can scan this computer (127.0.0.1) and " + scope + "."
 	}
 	data.LocalNetworkAllowed = data.LocalNetwork != "" && tools.TargetAllowed(data.LocalNetwork, h.Service.AllowedScope)
 	if id == "quick" {
@@ -1131,8 +1131,8 @@ func formatDuration(seconds float64) string {
 // suggestedTarget is one address the user may scan, for placeholders and the
 // "Scan this" button. A single host keeps that first scan quick.
 func suggestedTarget(allowed []netip.Prefix) string {
-	if tools.TargetAllowed("127.0.0.1", allowed) {
-		return "127.0.0.1"
+	if len(allowed) == 0 {
+		return "127.0.0.1" // with --allow, suggest the network it was started for
 	}
 	p := allowed[0]
 	if p.Bits() == p.Addr().BitLen() {
