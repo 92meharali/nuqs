@@ -162,19 +162,19 @@ func (c *conn) keyExchange() error {
 		return err
 	}
 	derive := func(letter byte, n int) []byte { return deriveKey(newHash, k, exchangeHash, c.sessionID, letter, n) }
-	newMAC, size := macAlg(macC2S)
-	c.out.setKeys(derive('A', 16), derive('C', 16), newMAC, derive('E', size))
-	if cipherC2S == "aes128-gcm@openssh.com" {
-		c.out.setGCM(derive('A', 12), derive('C', 16))
+	setup := func(d *direction, algorithm, macName string, iv, key, mac byte) {
+		if algorithm == "aes128-gcm@openssh.com" {
+			d.setGCM(derive(iv, 12), derive(key, 16))
+			return
+		}
+		newMAC, size := macAlg(macName)
+		d.setKeys(derive(iv, 16), derive(key, 16), newMAC, derive(mac, size))
 	}
+	setup(&c.out, cipherC2S, macC2S, 'A', 'C', 'E')
 	if _, err := c.expect(msgNewKeys); err != nil {
 		return err
 	}
-	newMAC, size = macAlg(macS2C)
-	c.in.setKeys(derive('B', 16), derive('D', 16), newMAC, derive('F', size))
-	if cipherS2C == "aes128-gcm@openssh.com" {
-		c.in.setGCM(derive('B', 12), derive('D', 16))
-	}
+	setup(&c.in, cipherS2C, macS2C, 'B', 'D', 'F')
 	return nil
 }
 
