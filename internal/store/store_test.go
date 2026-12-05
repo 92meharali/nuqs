@@ -522,3 +522,36 @@ func TestParallelFirstOpens(t *testing.T) {
 		}
 	}
 }
+
+// A Wi-Fi scan's access points come back as they were saved, and go with the run.
+func TestAccessPointsSaveLoadAndDelete(t *testing.T) {
+	s, _ := open(t)
+	rep := &engine.Report{
+		Targets: []string{"wifi:Home"}, Started: at, Finished: at.Add(time.Second),
+		Errors: []engine.CheckError{},
+		Findings: []model.Finding{{ID: model.FindingID("02:00:00:00:00:01", "wifi-no-pmf", 0, ""), CheckID: "wifi-no-pmf", Title: "No PMF",
+			Severity: model.Medium, Confidence: model.Confirmed, Host: "02:00:00:00:00:01"}},
+		AccessPoints: []model.AccessPoint{
+			{SSID: "Home", BSSID: "02:00:00:00:00:01", Channel: 36, Signal: -48, Security: "WPA2 Personal", PMF: model.PMFNone, Connected: true},
+			{SSID: "Home", Channel: 6, Band: "2.4 GHz", Security: "WPA2/WPA3 Personal", PMF: model.PMFOptional, Inferred: true},
+		},
+	}
+	r := Run{Name: "Wi-Fi: Home", Kind: "wifi", Targets: rep.Targets, Status: Completed, Started: at, Finished: at.Add(time.Second), Report: rep}
+	if err := s.Save(&r); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Run(r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asJSON(t, got.Report) != asJSON(t, rep) {
+		t.Errorf("loaded\n%s\nwant\n%s", asJSON(t, got.Report), asJSON(t, rep))
+	}
+	if err := s.Delete(r.ID); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM access_points`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d access points left after delete, %v", n, err)
+	}
+}

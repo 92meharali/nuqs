@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/nuqs-org/nuqs/checks/wifi"
 	"github.com/nuqs-org/nuqs/internal/check"
 )
 
@@ -24,6 +25,25 @@ func TestAllValid(t *testing.T) {
 	}
 }
 
+// The Wi-Fi checks must be valid too, with references, and no ID may clash
+// with a service check.
+func TestWiFiChecksValid(t *testing.T) {
+	infos := []check.Info{}
+	for _, c := range All() {
+		infos = append(infos, c.Info())
+	}
+	for _, c := range wifi.All() {
+		in := c.Info()
+		if len(in.References) == 0 {
+			t.Errorf("check %q: built-in check must include at least one reference link", in.ID)
+		}
+		infos = append(infos, in)
+	}
+	if err := check.ValidateInfos(infos); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Every check folder must have tests, and must be listed in All. This stops
 // someone from adding a check and forgetting either part.
 func TestEveryCheckHasTestsAndIsListed(t *testing.T) {
@@ -36,11 +56,14 @@ func TestEveryCheckHasTestsAndIsListed(t *testing.T) {
 		if !e.IsDir() || e.Name() == "testdata" {
 			continue
 		}
-		folders++
 		tests, _ := filepath.Glob(filepath.Join(e.Name(), "*_test.go"))
 		if len(tests) == 0 {
 			t.Errorf("check folder %q has no tests, every check needs positive and negative tests", e.Name())
 		}
+		if e.Name() == "wifi" {
+			continue // the Wi-Fi checks have their own list, wifi.All
+		}
+		folders++
 	}
 	if n := len(All()); n != folders {
 		t.Errorf("found %d check folders but All() lists %d checks, did you forget to add one to All?", folders, n)

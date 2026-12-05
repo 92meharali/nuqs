@@ -188,6 +188,7 @@ a.typeCard:hover {transform:translateY(-2px);box-shadow:var(--shadow),0 6px 18px
 .typeIcon.quick::after {border-radius:3px;transform:rotate(45deg)}
 .typeIcon.full::after {inset:8px;border-width:3px;border-color:var(--text)}
 .typeIcon.custom::after {inset:10px 8px;border-radius:2px}
+.typeIcon.wifi::after {inset:9px 7px 13px;border-radius:50% 50% 0 0;border-bottom:none}
 .soon {font:600 10px var(--mono);padding:1px 6px;border-radius:5px;border:1px solid var(--line);color:var(--sub)}
 
 /* New scan settings, laid out like System Settings. */
@@ -217,6 +218,16 @@ input[aria-invalid=true] {border-color:var(--critical)}
 .check strong {font-weight:500}
 .largeNet {padding:10px 12px;border-radius:9px;border:1px solid var(--medium)}
 .networkHint code {font-size:11px}
+.wifiNets {display:grid;gap:12px}
+.wifiHead {display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.wifiHead h2 {margin:0 0 2px;font-size:17px;overflow-wrap:anywhere}
+.deauth {padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap;background:color-mix(in srgb,var(--sub) 16%,transparent);color:var(--sub)}
+.deauth.none {background:color-mix(in srgb,var(--medium) 16%,transparent);color:var(--medium)}
+.deauth.optional {background:color-mix(in srgb,var(--low) 16%,transparent);color:var(--low)}
+.deauth.required {background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.wifiFacts {display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px 18px;margin:4px 0 0}
+.wifiFacts dt {font-size:11px;color:var(--sub);text-transform:uppercase;letter-spacing:.04em}
+.wifiFacts dd {margin:2px 0 0;font-size:13px;overflow-wrap:anywhere}
 @media(max-width:760px){.settings {grid-template-columns:1fr}.sections {position:static;display:flex;flex-wrap:wrap}}
 
 /* Host, finding and check library pages. */

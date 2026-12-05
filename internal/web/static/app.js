@@ -228,8 +228,10 @@ if (form) {
 
   // Host discovery has no ports, service or login settings.
   const pingOnly = form.dataset.kind === "discover";
+  // Wi-Fi only has network names, no targets, ports or other sections.
+  const wifi = form.dataset.kind === "wifi";
   function toggleCustomPorts() {
-    if (pingOnly) return;
+    if (pingOnly || wifi) return;
     const custom = byId("portPreset").value === "custom";
     byId("customPortsWrap").hidden = !custom;
     byId("ports").required = custom;
@@ -237,6 +239,7 @@ if (form) {
 
   function updateTargetInfo() {
     const input = byId("target");
+    if (!input) return;
     const info = byId("targetInfo");
     const specs = input.value.split(/[\s,]+/).filter(Boolean);
     let total = 0;
@@ -272,7 +275,7 @@ if (form) {
 
   form.addEventListener("input", () => { toggleCustomPorts(); updateModified(); });
   form.addEventListener("change", () => { toggleCustomPorts(); updateModified(); });
-  byId("target").addEventListener("input", updateTargetInfo);
+  if (byId("target")) byId("target").addEventListener("input", updateTargetInfo);
   toggleCustomPorts();
   updateTargetInfo();
   updateModified();
@@ -302,7 +305,7 @@ if (form) {
       invalid.reportValidity();
       return;
     }
-    const preset = pingOnly ? "top1000" : byId("portPreset").value;
+    const preset = pingOnly || wifi ? "top1000" : byId("portPreset").value;
     const ports = preset === "custom" ? {ports: byId("ports").value.trim(), top_ports: 0} : portSettings[preset];
     const checked = id => Boolean(byId(id) && byId(id).checked);
     const text = id => byId(id) ? byId(id).value.trim() : "";
@@ -315,7 +318,7 @@ if (form) {
         name: byId("name").value.trim(),
         description: byId("description").value.trim(),
         kind: form.dataset.kind,
-        settings: {
+        settings: wifi ? {wifi: true, ssids: text("ssids")} : {
           target: byId("target").value.trim(),
           ports: ports.ports,
           top_ports: ports.top_ports,

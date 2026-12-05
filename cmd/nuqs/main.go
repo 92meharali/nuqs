@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/nuqs-org/nuqs/checks"
+	"github.com/nuqs-org/nuqs/checks/wifi"
 	"github.com/nuqs-org/nuqs/internal/cli"
 	"github.com/nuqs-org/nuqs/internal/nmap"
 )
@@ -28,6 +29,7 @@ func main() {
 		Stderr:       os.Stderr,
 		NewRunner:    func(path string) nmap.Runner { return nmap.ExecRunner{Path: path} },
 		Checks:       checks.All,
+		WiFiChecks:   wifi.All,
 		LiveProgress: isTerminal(os.Stderr) && os.Getenv("TERM") != "dumb",
 	}
 	code := app.Run(ctx, os.Args[1:])

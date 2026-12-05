@@ -103,14 +103,22 @@ var idPattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 // and unique, and every check has a title and a fix. The engine calls this
 // before a scan so a broken check fails loudly instead of silently.
 func Validate(checks []Check) error {
-	seen := map[string]bool{}
-	var errs []error
+	infos := make([]Info, 0, len(checks))
 	for _, c := range checks {
 		if c == nil {
-			errs = append(errs, errors.New("nil check in list"))
-			continue
+			return errors.New("nil check in list")
 		}
-		in := c.Info()
+		infos = append(infos, c.Info())
+	}
+	return ValidateInfos(infos)
+}
+
+// ValidateInfos does what Validate does for checks that aren't a Check,
+// like the Wi-Fi checks, which run on access points instead of services.
+func ValidateInfos(infos []Info) error {
+	seen := map[string]bool{}
+	var errs []error
+	for _, in := range infos {
 		switch {
 		case !idPattern.MatchString(in.ID):
 			errs = append(errs, fmt.Errorf("check %q: ID must be lowercase words joined by dashes", in.ID))

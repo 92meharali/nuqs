@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	wifichecks "github.com/nuqs-org/nuqs/checks/wifi"
 	"github.com/nuqs-org/nuqs/internal/advisory"
 	"github.com/nuqs-org/nuqs/internal/check"
 	"github.com/nuqs-org/nuqs/internal/engine"
@@ -24,6 +25,7 @@ import (
 	"github.com/nuqs-org/nuqs/internal/model"
 	"github.com/nuqs-org/nuqs/internal/nmap"
 	"github.com/nuqs-org/nuqs/internal/target"
+	"github.com/nuqs-org/nuqs/internal/wifi"
 )
 
 // ValidationError marks user-supplied scan settings that failed validation
@@ -87,6 +89,12 @@ type ScanRequest struct {
 	// never saved: Scans.Start clears it before the settings are stored.
 	SSHUser     string `json:"ssh_user,omitempty"`
 	SSHPassword string `json:"ssh_password,omitempty"`
+	// WiFi lists the Wi-Fi networks this computer hears and checks the ones
+	// in SSIDs, instead of scanning a target. It sends nothing.
+	WiFi bool `json:"wifi,omitempty"`
+	// SSIDs are the Wi-Fi network names (or BSSIDs) to check, separated by
+	// commas. Empty means the network this computer is connected to.
+	SSIDs string `json:"ssids,omitempty"`
 }
 
 // ValidatedScan holds cleaned, checked scan settings ready to run.
@@ -103,6 +111,9 @@ type ValidatedScan struct {
 	Timeout      time.Duration
 	// Login is the username and password for a logged in scan, nil for none.
 	Login *hostinfo.Creds
+	// WiFi is a Wi-Fi scan of the networks in SSIDs, see ScanRequest.
+	WiFi  bool
+	SSIDs []string
 }
 
 // Service runs Nuqs actions using a shared scanner, check list and target policy.
@@ -127,6 +138,11 @@ type Service struct {
 	// LocalNets lists the networks this computer is on, for ARP. Nil
 	// means LocalNetworks. Tests replace it.
 	LocalNets func() []netip.Prefix
+	// WiFiChecks returns the checks a Wi-Fi scan runs. Nil means none.
+	WiFiChecks func() []wifichecks.Check
+	// WiFiScan lists the Wi-Fi networks this computer hears. Nil means
+	// wifi.Scan with the real iw or system_profiler. Tests replace it.
+	WiFiScan func(ctx context.Context) (wifi.Result, error)
 
 	cves    cveCache                // the CVE data, read again only when the file changes
 	distros map[string]*distroCache // distro feeds, the same way
@@ -149,7 +165,7 @@ func (s *Service) ListChecks() []CheckInfo {
 			References:  info.References,
 		})
 	}
-	return items
+	return append(items, s.wifiCheckInfos()...)
 }
 
 // CheckByID returns the metadata for one registered check, or false if none
@@ -248,6 +264,9 @@ func (s *Service) Status(addr string) Status {
 
 // ValidateScan checks targets, scope, ports, concurrency and timeout before starting a scan.
 func (s *Service) ValidateScan(req ScanRequest) (ValidatedScan, error) {
+	if req.WiFi {
+		return s.validateWiFi(req)
+	}
 	rawTarget := strings.TrimSpace(req.Target)
 	if rawTarget == "" {
 		return ValidatedScan{}, &ValidationError{Message: "Enter a target to scan, such as 127.0.0.1."}
@@ -376,6 +395,9 @@ func (s *Service) RunScan(ctx context.Context, req ScanRequest, onEvent func(eng
 
 // RunValidated executes an already-validated scan using the shared engine.
 func (s *Service) RunValidated(ctx context.Context, scan ValidatedScan, onEvent func(engine.Event)) (*engine.Report, error) {
+	if scan.WiFi {
+		return s.runWiFi(ctx, scan, onEvent)
+	}
 	var runner nmap.Runner
 	if s.NewRunner != nil {
 		runner = s.NewRunner()

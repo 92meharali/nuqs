@@ -25,8 +25,15 @@ func JSON(w io.Writer, r *engine.Report) error {
 // and any checks that failed to run.
 func Text(w io.Writer, r *engine.Report) error {
 	p := &printer{w: w}
-	p.f("Scanned %s in %s\n", strings.Join(r.Targets, ", "), r.Finished.Sub(r.Started).Round(100*time.Millisecond))
-	p.f("Hosts up: %d, open services: %d\n\n", len(r.Hosts), countServices(r))
+	took := r.Finished.Sub(r.Started).Round(100 * time.Millisecond)
+	if IsWiFi(r) {
+		if err := wifiText(w, p, r, took); err != nil {
+			return err
+		}
+	} else {
+		p.f("Scanned %s in %s\n", strings.Join(r.Targets, ", "), took)
+		p.f("Hosts up: %d, open services: %d\n\n", len(r.Hosts), countServices(r))
+	}
 
 	// A ping only scan has hosts and nothing else, so list them.
 	if countServices(r) == 0 && len(r.Hosts) > 0 {
@@ -140,9 +147,12 @@ func firstLine(s string) string {
 	return s
 }
 
-// where is a finding's port, or "package" for one found in an installed
+// where is a finding's port, "wifi" for a Wi-Fi network, or "package" for one found in an installed
 // package by a logged in scan.
 func where(port int, proto string) string {
+	if proto == "wifi" {
+		return "wifi"
+	}
 	if port == 0 {
 		return "package"
 	}
@@ -155,4 +165,63 @@ func at(host string, port int) string {
 		return host
 	}
 	return fmt.Sprintf("%s:%d", host, port)
+}
+
+// IsWiFi reports whether r is from a Wi-Fi scan, whose targets are network
+// names like "wifi:Home".
+func IsWiFi(r *engine.Report) bool {
+	return r.AccessPoints != nil || (len(r.Targets) > 0 && strings.HasPrefix(r.Targets[0], "wifi:"))
+}
+
+// wifiText writes the header of a Wi-Fi scan and its networks.
+func wifiText(w io.Writer, p *printer, r *engine.Report, took time.Duration) error {
+	names := make([]string, len(r.Targets))
+	for i, t := range r.Targets {
+		names[i] = strings.TrimPrefix(t, "wifi:")
+	}
+	p.f("Checked Wi-Fi %s in %s\n", strings.Join(names, ", "), took)
+	if r.OtherNetworks > 0 {
+		p.f("Networks: %d checked, %d others heard and not shown\n\n", len(r.AccessPoints), r.OtherNetworks)
+	} else {
+		p.f("Networks: %d checked\n\n", len(r.AccessPoints))
+	}
+	if r.Note != "" {
+		p.f("Note: %s\n\n", r.Note)
+	}
+	if len(r.AccessPoints) == 0 && r.Note == "" {
+		p.f("None of these networks were heard. Check the names, and that this computer is in range.\n\n")
+		return p.err
+	}
+	if len(r.AccessPoints) == 0 {
+		return p.err
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "  NETWORK\tBSSID\tCHANNEL\tSIGNAL\tSECURITY\tPMF\tDEAUTH")
+	for _, ap := range r.AccessPoints {
+		name := or(ap.SSID)
+		if ap.Connected {
+			name += " (connected)"
+		}
+		pmf := string(ap.PMF)
+		if ap.Inferred {
+			pmf += " (inferred)"
+		}
+		signal := "-"
+		if ap.Signal != 0 {
+			signal = fmt.Sprintf("%d dBm", ap.Signal)
+		}
+		channel := "-"
+		if ap.Channel != 0 {
+			channel = fmt.Sprint(ap.Channel)
+		}
+		if ap.Band != "" {
+			channel += " (" + ap.Band + ")"
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, or(ap.BSSID), channel, signal, ap.Security, pmf, ap.Deauth())
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	p.f("\n")
+	return p.err
 }

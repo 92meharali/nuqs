@@ -192,3 +192,11 @@ func TestPingOnly(t *testing.T) {
 		t.Errorf("no checks to wait for, want 99 until done, got %v", tr.Percent())
 	}
 }
+
+func TestWiFi(t *testing.T) {
+	t0 := time.Now()
+	tr := NewWiFi(t0)
+	if tr.Step() != "Listening for Wi-Fi networks" || tr.Percent() != 0 {
+		t.Errorf("got %q %v", tr.Step(), tr.Percent())
+	}
+}

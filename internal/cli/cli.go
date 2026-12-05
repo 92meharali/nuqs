@@ -19,6 +19,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	wifichecks "github.com/nuqs-org/nuqs/checks/wifi"
 	"github.com/nuqs-org/nuqs/internal/advisory"
 	"github.com/nuqs-org/nuqs/internal/api"
 	"github.com/nuqs-org/nuqs/internal/auth"
@@ -33,6 +34,7 @@ import (
 	"github.com/nuqs-org/nuqs/internal/target"
 	"github.com/nuqs-org/nuqs/internal/tools"
 	"github.com/nuqs-org/nuqs/internal/web"
+	"github.com/nuqs-org/nuqs/internal/wifi"
 )
 
 // Exit codes returned by Run.
@@ -55,6 +57,11 @@ type App struct {
 	NewRunner func(path string) nmap.Runner
 	// Checks returns the checks to run.
 	Checks func() []check.Check
+	// WiFiChecks returns the checks a Wi-Fi scan runs on access points.
+	WiFiChecks func() []wifichecks.Check
+	// WiFiScan lists the Wi-Fi networks this computer hears. Nil means the
+	// real iw or system_profiler. Tests replace it.
+	WiFiScan func(ctx context.Context) (wifi.Result, error)
 	// LookPath resolves the nmap binary for "nuqs serve". Nil defaults to exec.LookPath.
 	LookPath func(file string) (string, error)
 	// ListenAndServe starts the HTTP server for "nuqs serve". Nil defaults to net/http.
@@ -142,7 +149,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 }
 
 func (a *App) listChecks() int {
-	svc := &tools.Service{Checks: a.Checks, DataDir: a.dataDir()}
+	svc := &tools.Service{Checks: a.Checks, WiFiChecks: a.WiFiChecks, DataDir: a.dataDir()}
 	for _, in := range svc.ListChecks() {
 		fmt.Fprintf(a.Stdout, "%-24s %-8s %s\n", in.ID, in.Severity, in.Title)
 	}
@@ -171,8 +178,11 @@ func (a *App) scan(ctx context.Context, args []string) int {
 	udp := fs.Bool("udp", false, "also scan the 20 most common UDP ports (needs root)")
 	pingOnly := fs.Bool("ping-only", false, "only find which hosts are up, don't scan their ports")
 	sshUser := fs.String("ssh-user", "", "log in over SSH as this user to check installed packages (asks for the password, or set NUQS_SSH_PASSWORD)")
+	wifiScan := fs.Bool("wifi", false, "check Wi-Fi networks instead of hosts: list them and say if they can be deauthed (sends nothing)")
+	ssids := fs.String("ssid", "", `with --wifi, the network names or BSSIDs to check, like "Home,Home-5G" (default: the network this computer is on)`)
 	fs.Usage = func() {
 		fmt.Fprintln(a.Stderr, "Usage: nuqs scan [flags] <target>...")
+		fmt.Fprintln(a.Stderr, "       nuqs scan --wifi [--ssid names] [flags]")
 		fs.PrintDefaults()
 	}
 
@@ -209,6 +219,9 @@ func (a *App) scan(ctx context.Context, args []string) int {
 			fmt.Fprintln(a.Stderr, "--fail-on should be critical, high, medium, low or info")
 			return ExitUsage
 		}
+	}
+	if *wifiScan || *ssids != "" {
+		return a.scanWiFi(ctx, fs, specs, *ssids, *asJSON, *noSave, keep, *failOn, failAt)
 	}
 	if len(specs) == 0 {
 		fmt.Fprintln(a.Stderr, "no targets given")
@@ -255,6 +268,8 @@ func (a *App) scan(ctx context.Context, args []string) int {
 		Version:    a.Version,
 		NewRunner:  func() nmap.Runner { return a.NewRunner(*nmapPath) },
 		Checks:     a.Checks,
+		WiFiChecks: a.WiFiChecks,
+		WiFiScan:   a.WiFiScan,
 		DataDir:    a.dataDir(),
 		Privileged: a.Privileged,
 	}
@@ -309,7 +324,7 @@ func (a *App) scan(ctx context.Context, args []string) int {
 		return ExitError
 	}
 	if !*noSave {
-		a.saveScan(ctx, targets, rep, err, scanSettings{Target: strings.Join(specs, ", "), Ports: portSpec, SkipPing: mode == nmap.DiscoveryOff, Discovery: mode, UDP: *udp && !*pingOnly, PingOnly: *pingOnly, Workers: *workers, Timeout: timeout.String(), SSHUser: strings.TrimSpace(*sshUser)}, keep)
+		a.saveScan(ctx, "cli", targets, rep, err, scanSettings{Target: strings.Join(specs, ", "), Ports: portSpec, SkipPing: mode == nmap.DiscoveryOff, Discovery: mode, UDP: *udp && !*pingOnly, PingOnly: *pingOnly, Workers: *workers, Timeout: timeout.String(), SSHUser: strings.TrimSpace(*sshUser)}, keep)
 	}
 	if ctx.Err() != nil {
 		return ExitError
@@ -359,12 +374,14 @@ type scanSettings struct {
 	Workers   int    `json:"workers"`
 	Timeout   string `json:"timeout"`
 	SSHUser   string `json:"ssh_user,omitempty"` // never the password
+	WiFi      bool   `json:"wifi,omitempty"`
+	SSIDs     string `json:"ssids,omitempty"`
 }
 
 // saveScan saves the scan to the history and says what changed since the
 // last scan of the same targets. A scan that ran is worth more than its
 // history entry, so if saving fails we only say so.
-func (a *App) saveScan(ctx context.Context, targets []string, rep *engine.Report, scanErr error, settings scanSettings, keep int) {
+func (a *App) saveScan(ctx context.Context, kind string, targets []string, rep *engine.Report, scanErr error, settings scanSettings, keep int) {
 	st, err := store.Open(a.dataDir())
 	if err != nil {
 		fmt.Fprintln(a.Stderr, "warning: couldn't save this scan:", err)
@@ -379,7 +396,7 @@ func (a *App) saveScan(ctx context.Context, targets []string, rep *engine.Report
 		msg = tools.FriendlyError(scanErr)
 	}
 	raw, _ := json.Marshal(settings) // plain strings and numbers, can't fail
-	r := store.Run{Name: strings.Join(targets, ", "), Kind: "cli", Settings: string(raw), Targets: targets,
+	r := store.Run{Name: strings.Join(targets, ", "), Kind: kind, Settings: string(raw), Targets: targets,
 		Status: status, Error: msg, Started: rep.Started, Finished: rep.Finished, Report: rep}
 	if len(r.Name) > 100 {
 		r.Name = r.Name[:97] + "..."
@@ -922,6 +939,8 @@ func (a *App) serve(ctx context.Context, args []string) int {
 		RunnerName:   "nmap",
 		NewRunner:    func() nmap.Runner { return a.NewRunner(resolvedNmap) },
 		Checks:       a.Checks,
+		WiFiChecks:   a.WiFiChecks,
+		WiFiScan:     a.WiFiScan,
 		AllowedScope: allowed,
 		EnforceScope: true,
 		MaxWorkers:   128,

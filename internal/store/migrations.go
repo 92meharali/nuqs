@@ -106,6 +106,21 @@ var migrations = []string{
 	// 5: the MAC address and vendor of hosts on the same network.
 	`ALTER TABLE hosts ADD COLUMN mac TEXT NOT NULL DEFAULT '';
 	ALTER TABLE hosts ADD COLUMN vendor TEXT NOT NULL DEFAULT '';`,
+
+	// 6: the Wi-Fi networks a Wi-Fi scan checked.
+	`CREATE TABLE access_points (
+		run_id    INTEGER NOT NULL REFERENCES runs ON DELETE CASCADE,
+		ssid      TEXT    NOT NULL,
+		bssid     TEXT    NOT NULL DEFAULT '',
+		channel   INTEGER NOT NULL DEFAULT 0,
+		band      TEXT    NOT NULL DEFAULT '',
+		signal    INTEGER NOT NULL DEFAULT 0,
+		security  TEXT    NOT NULL,
+		pmf       TEXT    NOT NULL,
+		inferred  INTEGER NOT NULL DEFAULT 0,
+		connected INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX access_points_run ON access_points (run_id);`,
 }
 
 // migrate runs the migrations this database hasn't had yet, each in its own

@@ -193,3 +193,44 @@ func TestTextPingOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestTextWiFi(t *testing.T) {
+	r := &engine.Report{Targets: []string{"wifi:Home", "wifi:Lab"}, OtherNetworks: 3, Note: "Old list.",
+		AccessPoints: []model.AccessPoint{
+			{SSID: "Home", BSSID: "02:00:00:00:00:01", Channel: 36, Band: "5 GHz", Signal: -48, Security: "WPA2 Personal", PMF: model.PMFNone, Connected: true},
+			{SSID: "", Security: "WPA3 Personal", PMF: model.PMFRequired, Inferred: true},
+		},
+		Findings: []model.Finding{{CheckID: "wifi-no-pmf", Title: "No PMF", Severity: model.Medium, Host: "02:00:00:00:00:01", Protocol: "wifi"}},
+	}
+	var b bytes.Buffer
+	if err := Text(&b, r); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Checked Wi-Fi Home, Lab", "2 checked, 3 others heard", "Note: Old list.", "Home (connected)", "36 (5 GHz)", "-48 dBm",
+		"none", "possible", "required (inferred)", "protected", "  wifi  "} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, b.String())
+		}
+	}
+	if strings.Contains(b.String(), "Hosts up") {
+		t.Errorf("a Wi-Fi scan has no hosts:\n%s", b.String())
+	}
+
+	// A saved scan with none of its networks heard is still a Wi-Fi scan.
+	b.Reset()
+	if err := Text(&b, &engine.Report{Targets: []string{"wifi:Lab"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "Networks: 0 checked") || !strings.Contains(b.String(), "None of these networks were heard") {
+		t.Errorf("got:\n%s", b.String())
+	}
+
+	// When the names were hidden, the note says why instead.
+	b.Reset()
+	if err := Text(&b, &engine.Report{Targets: []string{"wifi:Lab"}, Note: "Names hidden."}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "Note: Names hidden.") || strings.Contains(b.String(), "None of these") || strings.Contains(b.String(), "NETWORK") {
+		t.Errorf("got:\n%s", b.String())
+	}
+}

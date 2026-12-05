@@ -1,0 +1,34 @@
+{
+  "SPAirPortDataType" : [
+    {
+      "spairport_airport_interfaces" : [
+        {
+          "_name" : "en0",
+          "spairport_current_network_information" : {
+            "_name" : "Home",
+            "spairport_network_channel" : "161 (5GHz, 80MHz)",
+            "spairport_network_phymode" : "802.11ac",
+            "spairport_network_type" : "spairport_network_type_station",
+            "spairport_security_mode" : "spairport_security_mode_wpa2_personal",
+            "spairport_signal_noise" : "-46 dBm / -94 dBm"
+          },
+          "spairport_airport_other_local_wireless_networks" : [
+            { "_name" : "Neighbour", "spairport_network_channel" : "4 (2GHz, 20MHz)", "spairport_security_mode" : "spairport_security_mode_wpa2_personal_mixed" },
+            { "_name" : "Office", "spairport_network_channel" : 36, "spairport_security_mode" : "spairport_security_mode_wpa3_transition" },
+            { "_name" : "Lab", "spairport_network_channel" : "149 (5GHz, 80MHz)", "spairport_security_mode" : "spairport_security_mode_wpa3_personal" },
+            { "_name" : "Cafe", "spairport_network_channel" : "1 (2GHz, 20MHz)", "spairport_security_mode" : "spairport_security_mode_none" },
+            { "_name" : "Old", "spairport_network_channel" : "6 (2GHz, 20MHz)", "spairport_security_mode" : "spairport_security_mode_wep" },
+            { "_name" : "Corp", "spairport_network_channel" : "44 (5GHz, 40MHz)", "spairport_security_mode" : "spairport_security_mode_wpa2_enterprise" },
+            { "_name" : "Guest", "spairport_network_channel" : "11 (2GHz, 20MHz)", "spairport_security_mode" : "spairport_security_mode_owe" },
+            { "_name" : "Ancient", "spairport_network_channel" : "3 (2GHz, 20MHz)", "spairport_security_mode" : "spairport_security_mode_wpa_personal" },
+            { "_name" : "Odd", "spairport_network_channel" : "7 (2GHz, 20MHz)", "spairport_security_mode" : "spairport_security_mode_something_new" }
+          ]
+        },
+        {
+          "_name" : "awdl0",
+          "spairport_current_network_information" : { "spairport_network_type" : "spairport_network_type_station" }
+        }
+      ]
+    }
+  ]
+}

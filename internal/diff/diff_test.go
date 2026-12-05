@@ -157,3 +157,30 @@ func TestJSONShape(t *testing.T) {
 		t.Errorf("unset scan IDs should be left out:\n%s", b)
 	}
 }
+
+// A Wi-Fi finding is fixed when its network was heard again without it, and
+// not checked when the network wasn't heard at all.
+func TestWiFi(t *testing.T) {
+	ap := model.AccessPoint{SSID: "Home", BSSID: "02:00:00:00:00:01"}
+	noPMF := model.Finding{ID: model.FindingID(ap.Key(), "wifi-no-pmf", 0, "wifi"), CheckID: "wifi-no-pmf", Host: ap.Key(), Protocol: "wifi", Severity: model.Medium}
+	old := &engine.Report{AccessPoints: []model.AccessPoint{ap}, Findings: []model.Finding{noPMF}}
+
+	d := Compare(old, &engine.Report{AccessPoints: []model.AccessPoint{ap}})
+	if len(d.Fixed) != 1 || d.Fixed[0].Reason != CheckPassed {
+		t.Errorf("heard again: %+v", d)
+	}
+	d = Compare(old, &engine.Report{AccessPoints: []model.AccessPoint{}})
+	if len(d.NotChecked) != 1 || d.NotChecked[0].Reason != NotHeard {
+		t.Errorf("not heard: %+v", d)
+	}
+
+	t0 := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	tl, ok := BuildTimeline(noPMF.ID, []ScanReport{
+		{ID: 1, Started: t0, Report: old},
+		{ID: 2, Started: t0.Add(time.Hour), Report: &engine.Report{}},
+		{ID: 3, Started: t0.Add(2 * time.Hour), Report: &engine.Report{AccessPoints: []model.AccessPoint{ap}}},
+	})
+	if !ok || tl.Entries[1].State != StateNotChecked || tl.Entries[1].Reason != NotHeard || tl.Entries[2].State != StateFixed {
+		t.Errorf("timeline %+v", tl)
+	}
+}

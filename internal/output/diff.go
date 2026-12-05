@@ -57,7 +57,11 @@ func DiffText(w io.Writer, d diff.Result) error {
 		}
 		fmt.Fprintln(tw, header)
 		for _, it := range s.items {
-			line := fmt.Sprintf("  %s\t%s\t%d/%s\t%s\t%s", strings.ToUpper(it.Severity.String()), it.Host, it.Port, it.Protocol, it.CheckID, it.Title)
+			port := fmt.Sprintf("%d/%s", it.Port, it.Protocol)
+			if it.Protocol == "wifi" {
+				port = "wifi"
+			}
+			line := fmt.Sprintf("  %s\t%s\t%s\t%s\t%s", strings.ToUpper(it.Severity.String()), it.Host, port, it.CheckID, it.Title)
 			if s.extra != nil {
 				line += "\t" + s.extra(it)
 			}

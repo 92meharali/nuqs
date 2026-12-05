@@ -102,6 +102,16 @@ type Report struct {
 	Hosts    []model.Host    `json:"hosts"`
 	Findings []model.Finding `json:"findings"`
 	Errors   []CheckError    `json:"errors"`
+
+	// AccessPoints are the Wi-Fi networks a Wi-Fi scan checked. Other
+	// scans leave it empty.
+	AccessPoints []model.AccessPoint `json:"access_points,omitempty"`
+	// OtherNetworks is how many more networks a Wi-Fi scan heard that weren't
+	// in its scope. They're only counted, never kept. Not saved.
+	OtherNetworks int `json:"other_networks,omitempty"`
+	// Note is something the user should know about how the scan went, like
+	// a Wi-Fi list that came from the system's last scan. Not saved.
+	Note string `json:"note,omitempty"`
 }
 
 // Engine holds the scan setup. The zero value is not usable, Scanner must be set.

@@ -43,6 +43,8 @@ Flags can go before or after the targets.
 | `--discovery auto` | How to find hosts: `auto`, `icmp`, `arp`, `tcp` or `off` |
 | `--udp` | Also scan the 20 most common UDP ports (needs root) |
 | `--ping-only` | Only find which hosts are up, don't scan ports |
+| `--wifi` | Check Wi-Fi networks instead of hosts, see [Wi-Fi networks](#wi-fi-networks) |
+| `--ssid Home,Home-5G` | With `--wifi`, the networks to check (default: the one this computer is on) |
 | `--json` | Print the report as JSON instead of text |
 | `--workers 10` | How many checks run at the same time |
 | `--timeout 30s` | Max time for one check |
@@ -191,6 +193,32 @@ In the web UI it's the **Credentials** section of a new scan.
 To try it, the CVE lab has a Debian 12.0 with old packages on port 13023 (user `lab`, password `lab`), see the top of `lab/cve/docker-compose.yml`.
 
 In the web UI, CVE findings say **known exploited** when attackers are using them, the Vulnerabilities tab can show only known exploited ones, only CVEs or only checks (the Type filter), the Check library shows how fresh the CVE data is, with a **Check saved scans again** button for retro-scan, and the **CVE library** lists every downloaded CVE, searchable by ID, product or description, with severity, known exploited and sort filters.
+
+## Wi-Fi networks
+
+`nuqs scan --wifi` lists your Wi-Fi networks and says whether anyone nearby can knock devices off them. It only reads the beacons access points already broadcast, so it sends nothing.
+
+```
+./nuqs scan --wifi                      # the network this computer is on
+./nuqs scan --wifi --ssid Home,Home-5G  # named networks, or BSSIDs
+```
+
+The question is whether the network uses Protected Management Frames (PMF, 802.11w). Without PMF anyone in range can send fake "deauthenticate" frames, every device drops off, and the reconnect can be captured to crack the passphrase offline. Each network shows its PMF and what that means:
+
+| PMF | Deauth | Usually |
+|---|---|---|
+| required | protected | WPA3 only |
+| optional | possible for older clients | WPA2/WPA3 mixed mode |
+| none | possible | WPA2, WPA, WEP or open |
+
+Four checks run on each network: `wifi-open`, `wifi-wep`, `wifi-no-pmf` and `wifi-pmf-optional`. Findings are saved and compared like any other scan, so after turning on PMF a rescan shows them as fixed.
+
+Only the networks you name, or the one you're on, are checked and saved. Other networks nearby are counted, never shown or kept.
+
+- **Linux** reads the PMF bits from each beacon with `iw` (`sudo apt install iw`), so findings are **confirmed**. Run it with sudo for a fresh scan, without it Nuqs reads the system's last scan.
+- **macOS** only tells Nuqs the security type, so PMF is worked out from it and findings are **inferred**. macOS also hides network names and BSSIDs from command-line tools, so only the network you're on can be checked, on the band it's using. Scan from Linux to see every name and band.
+
+In the web UI pick **Wi-Fi networks** under New scan.
 
 ## Exit codes
 

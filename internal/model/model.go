@@ -156,6 +156,63 @@ type Finding struct {
 	Remediation string `json:"remediation,omitempty"`
 }
 
+// PMF says whether a Wi-Fi access point protects its management frames
+// (802.11w). Without it, anyone nearby can send fake "deauthenticate"
+// frames and kick clients off the network.
+type PMF string
+
+// PMF values.
+const (
+	PMFRequired PMF = "required" // every client must use it, deauth frames are ignored
+	PMFOptional PMF = "optional" // clients that support it are protected, others aren't
+	PMFNone     PMF = "none"     // no protection
+	PMFUnknown  PMF = "unknown"  // the scan couldn't tell
+)
+
+// AccessPoint is one Wi-Fi network a Wi-Fi scan heard. Reading it sends no
+// frames, it comes from the beacons the access point broadcasts anyway.
+type AccessPoint struct {
+	SSID     string `json:"ssid"`            // the network name, empty for a hidden network
+	BSSID    string `json:"bssid,omitempty"` // the access point's MAC, empty on macOS which hides it
+	Channel  int    `json:"channel,omitempty"`
+	Band     string `json:"band,omitempty"`   // "2.4 GHz", "5 GHz" or "6 GHz", empty when not known
+	Signal   int    `json:"signal,omitempty"` // dBm, like -48, 0 when not known
+	Security string `json:"security"`         // like "WPA2 Personal" or "Open"
+	PMF      PMF    `json:"pmf"`
+	// Inferred is true when PMF was worked out from the security type only,
+	// not read from the beacon (macOS doesn't show the beacon's bits).
+	Inferred bool `json:"inferred,omitempty"`
+	// Connected is true for the access point this computer is connected to.
+	Connected bool `json:"connected,omitempty"`
+}
+
+// Key is what findings on this access point are filed under: its BSSID, or
+// "ssid:" and the name when the BSSID isn't known. Routers send the same name
+// on 2.4 and 5 GHz, so then the band is added to keep them apart.
+func (ap AccessPoint) Key() string {
+	if ap.BSSID != "" {
+		return ap.BSSID
+	}
+	if ap.Band != "" {
+		return "ssid:" + ap.SSID + " (" + ap.Band + ")"
+	}
+	return "ssid:" + ap.SSID
+}
+
+// Deauth says in plain words whether clients can be kicked off this network.
+func (ap AccessPoint) Deauth() string {
+	switch ap.PMF {
+	case PMFRequired:
+		return "protected"
+	case PMFOptional:
+		return "possible for older clients"
+	case PMFNone:
+		return "possible"
+	default:
+		return "unknown"
+	}
+}
+
 // FindingID builds a stable ID for a finding. The same problem on the same
 // host and port always gets the same ID, which lets us compare scans later.
 func FindingID(host, checkID string, port int, protocol string) string {

@@ -92,6 +92,13 @@ func NewPingOnly(now time.Time) *Tracker {
 	return t
 }
 
+// NewWiFi tracks a Wi-Fi scan, which is one quick listen with no Nmap.
+func NewWiFi(now time.Time) *Tracker {
+	t := New(now)
+	t.step = "Listening for Wi-Fi networks"
+	return t
+}
+
 // Add takes one scan event, at time now.
 func (t *Tracker) Add(ev engine.Event, now time.Time) {
 	switch ev.Kind {

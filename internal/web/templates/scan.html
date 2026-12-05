@@ -48,7 +48,37 @@
   <div class="resultsLayout">
     <div class="resultsMain">
       {{if .Report}}
-      {{if .Settings.PingOnly}}
+      {{if .Settings.WiFi}}
+      {{if .Report.AccessPoints}}<div class="wifiNets">{{range .Report.AccessPoints}}
+        <article class="card wifiNet">
+          <div class="wifiHead">
+            <div>
+              <h2>{{if eq .SSID "<redacted>"}}Name hidden by macOS{{else if .SSID}}{{.SSID}}{{else}}Hidden network{{end}}{{with .Band}} <small class="subtle">{{.}}</small>{{end}}</h2>
+              {{if .Connected}}<span class="small subtle">This computer is connected</span>{{end}}
+            </div>
+            <span class="deauth {{.PMF}}">Deauth {{.Deauth}}</span>
+          </div>
+          <dl class="wifiFacts">
+            <div><dt>Security</dt><dd>{{.Security}}</dd></div>
+            <div><dt>PMF</dt><dd>{{.PMF}}{{if .Inferred}} <small class="subtle" title="Worked out from the security type, this system doesn't show the beacon's PMF bits">inferred</small>{{end}}</dd></div>
+            <div><dt>Channel</dt><dd>{{if .Channel}}{{.Channel}}{{else}}<span class="none">—</span>{{end}}{{with .Band}} <small class="subtle">{{.}}</small>{{end}}</dd></div>
+            <div><dt>Signal</dt><dd>{{if .Signal}}{{.Signal}} dBm{{else}}<span class="none">—</span>{{end}}</dd></div>
+            <div><dt>BSSID</dt><dd class="mono">{{if .BSSID}}{{.BSSID}}{{else}}<span class="none">—</span>{{end}}</dd></div>
+          </dl>
+        </article>{{end}}
+        <p class="paneNote">Read from the beacons the access points broadcast, Nuqs sent nothing. Only the networks you named are shown.{{with .Report.Note}} {{.}}{{end}}</p>
+      </div>{{else}}<div class="tableCard"><p class="emptyRow">{{with .Report.Note}}{{.}}{{else}}None of these networks were heard. Check the names, and that this computer is in range.{{end}}</p></div>{{end}}
+      <div class="tableCard">
+        {{if .Vulns}}<table class="list">
+          <thead><tr><th class="narrow">Severity</th><th class="wide">Name</th><th>Networks</th></tr></thead>
+          <tbody>{{$id := .ID}}{{range .Vulns}}<tr class="rowLink">
+            <td><span class="badge {{badgeClass .Severity}}">{{.Severity}}</span></td>
+            <td><a href="/scans/{{$id}}/vulns/{{.CheckID}}"><strong>{{.Title}}</strong></a><small class="mono">{{.CheckID}}</small></td>
+            <td>{{.Hosts}}</td>
+          </tr>{{end}}</tbody>
+        </table>{{else}}<p class="emptyRow">Nothing found. These networks are set up well.</p>{{end}}
+      </div>
+      {{else if .Settings.PingOnly}}
       <div class="tableCard">
         {{if .Hosts}}<table class="list">
           <thead><tr><th>Host</th><th>Name</th><th>MAC address</th><th class="wide">Maker</th><th></th></tr></thead>

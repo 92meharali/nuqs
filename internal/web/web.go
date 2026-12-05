@@ -487,6 +487,7 @@ type kind struct {
 
 var kinds = []kind{
 	{ID: "discover", Name: "Host discovery", Desc: "Finds which devices are on the network, without scanning their ports.", Time: "Usually seconds"},
+	{ID: "wifi", Name: "Wi-Fi networks", Desc: "Lists your Wi-Fi networks and whether anyone nearby can knock devices off them. Sends nothing.", Time: "Usually seconds"},
 	{ID: "quick", Name: "Quick scan", Desc: "The 100 most common ports with lighter version checks.", Time: "Usually under a minute"},
 	{ID: "full", Name: "Full scan", Desc: "The 1,000 most common ports and every check.", Time: "Usually a few minutes"},
 	{ID: "custom", Name: "Custom scan", Desc: "Pick the ports, host discovery and limits yourself."},
@@ -500,7 +501,7 @@ func (h *Handler) newPage(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, "new.html", page{
 		Title: "New scan", Nav: "scans",
 		Crumbs: []crumb{{Label: "Scans", Href: "/scans"}, {Label: "New scan"}},
-		Data:   galleryData{Discovery: kinds[:1], Vulnerabilities: kinds[1:]},
+		Data:   galleryData{Discovery: kinds[:2], Vulnerabilities: kinds[2:]},
 	})
 }
 
@@ -517,6 +518,7 @@ type settingsData struct {
 	LocalNetwork        string
 	LocalNetworkAllowed bool
 	PingOnly            bool // Host discovery: no ports, no checks
+	WiFi                bool // Wi-Fi networks: network names instead of targets, no other sections
 	Privileged          bool // Nmap can use ICMP, ARP and UDP
 }
 
@@ -536,6 +538,7 @@ func (h *Handler) settingsPage(w http.ResponseWriter, r *http.Request) {
 		ScopeHint:       "You can scan this computer (127.0.0.1).",
 		LocalNetwork:    localNetwork(),
 		PingOnly:        id == "discover",
+		WiFi:            id == "wifi",
 		Privileged:      h.Service.CanSendRaw(),
 	}
 	if scope := tools.FormatAllowedScope(h.Service.AllowedScope); scope != "" {
@@ -545,8 +548,12 @@ func (h *Handler) settingsPage(w http.ResponseWriter, r *http.Request) {
 	if id == "quick" {
 		data.PortPreset, data.LightVersion = "top100", true
 	}
+	title := "New " + strings.ToLower(kinds[i].Name)
+	if data.WiFi {
+		title = "New Wi-Fi scan"
+	}
 	h.render(w, r, "settings.html", page{
-		Title: "New " + strings.ToLower(kinds[i].Name), Nav: "scans",
+		Title: title, Nav: "scans",
 		Crumbs: []crumb{{Label: "Scans", Href: "/scans"}, {Label: "New scan", Href: "/scans/new"}, {Label: kinds[i].Name}},
 		Data:   data,
 	})
@@ -966,6 +973,13 @@ func scanDetails(s tools.Scan) []detail {
 	}
 	if s.Settings.PingOnly {
 		ports = "None, only finds hosts"
+	}
+	if s.Settings.WiFi {
+		out := []detail{{"Type", s.KindName()}, {"Networks", strings.ReplaceAll(strings.Join(s.Targets, ", "), tools.WiFiTargetPrefix, "")}, {"Started", s.Started.Local().Format("Jan 2, 15:04:05")}}
+		if !s.Finished.IsZero() {
+			out = append(out, detail{"Took", formatDuration(s.Elapsed().Seconds())})
+		}
+		return out
 	}
 	out := []detail{
 		{"Type", s.KindName()},

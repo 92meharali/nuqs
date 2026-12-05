@@ -329,6 +329,13 @@ func saveReport(tx *sql.Tx, id int64, rep *engine.Report) error {
 			}
 		}
 	}
+	for _, ap := range rep.AccessPoints {
+		if _, err := tx.Exec(`INSERT INTO access_points (run_id, ssid, bssid, channel, band, signal, security, pmf, inferred, connected)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, ap.SSID, ap.BSSID, ap.Channel, ap.Band, ap.Signal, ap.Security, string(ap.PMF), ap.Inferred, ap.Connected); err != nil {
+			return err
+		}
+	}
 	if err := insertFindings(tx, id, rep.Findings); err != nil {
 		return err
 	}
@@ -471,6 +478,19 @@ func (s *Store) loadReport(id int64, rep *engine.Report) error {
 		}
 		f.Confidence = model.Confidence(conf)
 		rep.Findings = append(rep.Findings, f)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	err = s.each(`SELECT ssid, bssid, channel, band, signal, security, pmf, inferred, connected FROM access_points WHERE run_id = ? ORDER BY rowid`, id, func(rows *sql.Rows) error {
+		var ap model.AccessPoint
+		var pmf string
+		if err := rows.Scan(&ap.SSID, &ap.BSSID, &ap.Channel, &ap.Band, &ap.Signal, &ap.Security, &pmf, &ap.Inferred, &ap.Connected); err != nil {
+			return err
+		}
+		ap.PMF = model.PMF(pmf)
+		rep.AccessPoints = append(rep.AccessPoints, ap)
 		return nil
 	})
 	if err != nil {

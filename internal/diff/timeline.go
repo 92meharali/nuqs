@@ -198,24 +198,11 @@ func findInReport(rep *engine.Report, findingID string) (model.Finding, bool) {
 }
 
 func classifyMissing(rep *engine.Report, meta model.Finding, seenBefore bool) (State, string) {
-	hostUp := false
-	portOpen := false
-	for _, h := range rep.Hosts {
-		if h.Address != meta.Host {
-			continue
-		}
-		hostUp = true
-		for _, sv := range h.Services {
-			if sv.Port == meta.Port && sv.Protocol == meta.Protocol {
-				portOpen = true
-				break
-			}
-		}
-		break
+	up, open := reached(rep)
+	if !up[meta.Host] {
+		return StateNotChecked, downReason(meta)
 	}
-	if !hostUp {
-		return StateNotChecked, HostDown
-	}
+	portOpen := open[serviceKey(meta.Host, meta.Port, meta.Protocol)]
 	for _, err := range rep.Errors {
 		if err.CheckID == meta.CheckID && err.Host == meta.Host && err.Port == meta.Port {
 			return StateNotChecked, CheckFailed

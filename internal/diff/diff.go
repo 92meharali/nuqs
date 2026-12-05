@@ -21,6 +21,7 @@ const (
 	PortClosed  = "port no longer open"
 	CheckPassed = "check no longer finds it"
 	HostDown    = "host didn't answer"
+	NotHeard    = "network wasn't heard" // a Wi-Fi network, the Wi-Fi scan's HostDown
 	CheckFailed = "check couldn't finish"
 )
 
@@ -76,14 +77,7 @@ func Compare(old, new *engine.Report) Result {
 		}
 	}
 
-	up := map[string]bool{}
-	open := map[string]bool{} // host|port/protocol of every service the newer scan found
-	for _, h := range new.Hosts {
-		up[h.Address] = true
-		for _, sv := range h.Services {
-			open[fmt.Sprintf("%s|%d/%s", h.Address, sv.Port, sv.Protocol)] = true
-		}
-	}
+	up, open := reached(new)
 	failed := map[string]bool{}
 	for _, e := range new.Errors {
 		failed[fmt.Sprintf("%s|%s|%d", e.CheckID, e.Host, e.Port)] = true
@@ -92,10 +86,10 @@ func Compare(old, new *engine.Report) Result {
 		switch {
 		case now[f.ID]:
 		case !up[f.Host]:
-			res.NotChecked = append(res.NotChecked, Item{Finding: f, Reason: HostDown})
+			res.NotChecked = append(res.NotChecked, Item{Finding: f, Reason: downReason(f)})
 		case failed[fmt.Sprintf("%s|%s|%d", f.CheckID, f.Host, f.Port)]:
 			res.NotChecked = append(res.NotChecked, Item{Finding: f, Reason: CheckFailed})
-		case !open[fmt.Sprintf("%s|%d/%s", f.Host, f.Port, f.Protocol)]:
+		case !open[serviceKey(f.Host, f.Port, f.Protocol)]:
 			res.Fixed = append(res.Fixed, Item{Finding: f, Reason: PortClosed})
 		default:
 			res.Fixed = append(res.Fixed, Item{Finding: f, Reason: CheckPassed})
@@ -105,6 +99,36 @@ func Compare(old, new *engine.Report) Result {
 		slices.SortFunc(list, worstFirst)
 	}
 	return res
+}
+
+// reached lists what a scan reached: the hosts that answered and their open
+// services, keyed by serviceKey. A Wi-Fi network the scan heard counts as a
+// host that's up, with the network itself as its one service.
+func reached(rep *engine.Report) (up, open map[string]bool) {
+	up, open = map[string]bool{}, map[string]bool{}
+	for _, h := range rep.Hosts {
+		up[h.Address] = true
+		for _, sv := range h.Services {
+			open[serviceKey(h.Address, sv.Port, sv.Protocol)] = true
+		}
+	}
+	for _, ap := range rep.AccessPoints {
+		up[ap.Key()] = true
+		open[serviceKey(ap.Key(), 0, "wifi")] = true
+	}
+	return up, open
+}
+
+func serviceKey(host string, port int, protocol string) string {
+	return fmt.Sprintf("%s|%d/%s", host, port, protocol)
+}
+
+// downReason says why a finding's host wasn't checked.
+func downReason(f model.Finding) string {
+	if f.Protocol == "wifi" {
+		return NotHeard
+	}
+	return HostDown
 }
 
 // IDs lists the IDs of every finding in the comparison, to look up when each was seen.

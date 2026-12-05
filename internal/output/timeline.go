@@ -22,7 +22,11 @@ func TimelineJSON(w io.Writer, tl diff.Timeline) error {
 // TimelineText writes a plain-text timeline for one finding across scans.
 func TimelineText(w io.Writer, tl diff.Timeline) error {
 	p := &printer{w: w}
-	p.f("[%s] %s on %s:%d/%s (%s)\n", strings.ToUpper(tl.Severity.String()), tl.Title, tl.Host, tl.Port, tl.Protocol, tl.CheckID)
+	on := fmt.Sprintf("%s:%d/%s", tl.Host, tl.Port, tl.Protocol)
+	if tl.Protocol == "wifi" {
+		on = tl.Host + " (Wi-Fi network)"
+	}
+	p.f("[%s] %s on %s (%s)\n", strings.ToUpper(tl.Severity.String()), tl.Title, on, tl.CheckID)
 	p.f("Finding: %s\n", tl.FindingID)
 	if len(tl.Targets) > 0 {
 		p.f("Targets: %s\n", strings.Join(tl.Targets, ", "))
