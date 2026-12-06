@@ -393,13 +393,21 @@ if (watched) {
     const set = (elementId, text) => { if (byId(elementId)) byId(elementId).textContent = text; };
     set("statusLabel", "Scanning · " + percent);
     set("phase", p.phase || "Working");
-    const latest = p.latest_host ? "Found " + p.latest_host + " · " + p.latest_open + (p.latest_open === 1 ? " open service" : " open services") : (p.phase || "Working");
+    const lastLog = Array.isArray(p.logs) && p.logs.length ? p.logs[p.logs.length - 1].replace(/^\d\d:\d\d:\d\d\s+/, "") : "";
+    const latest = lastLog || (p.latest_host ? "Found " + p.latest_host + " · " + p.latest_open + (p.latest_open === 1 ? " open service" : " open services") : (p.phase || "Working"));
     set("liveActivity", latest);
-    set("remaining", p.remaining || "working out the time left");
+    set("remaining", p.remaining || (lastLog ? "in progress" : "working out the time left"));
     set("elapsed", elapsed(p.seconds));
     set("hostsFound", p.hosts_found + (p.hosts_found === 1 ? " host found" : " hosts found"));
     set("liveChecks", p.checks_done + " checks complete" + (p.checks_total ? " of " + p.checks_total : ""));
     set("liveFindings", p.findings + (p.findings === 1 ? " finding" : " findings"));
+    const liveLog = byId("liveLog");
+    if (liveLog && Array.isArray(p.logs) && p.logs.length) {
+      const stickBottom = liveLog.scrollHeight - liveLog.scrollTop - liveLog.clientHeight < 24;
+      liveLog.textContent = p.logs.join("\n");
+      set("liveLogCount", p.logs.length + (p.logs.length === 1 ? " line" : " lines"));
+      if (stickBottom) liveLog.scrollTop = liveLog.scrollHeight;
+    }
     const liveHosts = byId("liveHosts");
     if (liveHosts && Array.isArray(p.hosts)) {
       liveHosts.replaceChildren(...p.hosts.map(host => {
@@ -409,6 +417,21 @@ if (watched) {
         return item;
       }));
     }
+  };
+}
+
+// Watch every running scan row on the /scans list page.
+for (const pill of document.querySelectorAll("[data-watch-row]")) {
+  const id = pill.dataset.watchRow;
+  const events = new EventSource("/api/scans/" + encodeURIComponent(id) + "/events");
+  events.onmessage = message => {
+    const p = JSON.parse(message.data);
+    if (p.status !== "running") {
+      events.close();
+      location.reload();
+      return;
+    }
+    pill.textContent = "Scanning · " + Math.floor(p.percent) + "%";
   };
 }
 

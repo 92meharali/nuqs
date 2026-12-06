@@ -34,7 +34,9 @@ func (s *Scanner) crawl(ctx context.Context, targets []Target) ([]string, error)
 	ctx, cancel := context.WithTimeout(ctx, CrawlTimeout)
 	defer cancel()
 	var out bytes.Buffer
-	err := s.runner().Run(ctx, "katana", katanaArgs(), strings.NewReader(strings.Join(urls(targets), "\n")+"\n"), &out)
+	err := s.runTool(ctx, "katana", katanaArgs(), strings.NewReader(strings.Join(urls(targets), "\n")+"\n"), &out, func(line string) {
+		s.log("katana: " + line)
+	})
 	return fuzzable(&out, targets), err
 }
 

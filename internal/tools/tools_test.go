@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"os/exec"
 	"slices"
@@ -278,6 +279,76 @@ func TestAllowedScope(t *testing.T) {
 	svc.AllowedScope = allowed
 	if _, err := svc.ValidateScan(ScanRequest{Target: "10.0.0.6"}); err == nil || !strings.Contains(err.Error(), "outside the allowed scope") {
 		t.Fatalf("expected custom scope error, got %v", err)
+	}
+}
+
+func TestAllowedDomainsAndDNSResolution(t *testing.T) {
+	prefixes, hosts, err := ParseAllowedTargets("192.168.56.0/24, cms.itu.edu.pk, *.example.org, CMS.ITU.EDU.PK.")
+	if err != nil {
+		t.Fatalf("ParseAllowedTargets failed: %v", err)
+	}
+	if got := FormatAllowedTargets(prefixes, hosts); got != "192.168.56.0/24, cms.itu.edu.pk, *.example.org" {
+		t.Fatalf("FormatAllowedTargets = %q", got)
+	}
+	for _, bad := range []string{"not-a-cidr", "999.999.999.999", "*", "*.com", "http://cms.itu.edu.pk", "-bad.example.com", "foo.*.example.com"} {
+		if _, _, err := ParseAllowedTargets(bad); err == nil {
+			t.Errorf("ParseAllowedTargets(%q) succeeded, want error", bad)
+		}
+	}
+
+	if !HostAllowed("cms.itu.edu.pk", hosts) || !HostAllowed("CMS.ITU.EDU.PK.", hosts) {
+		t.Fatal("exact domain match should succeed")
+	}
+	if !HostAllowed("app.example.org", hosts) || !HostAllowed("a.b.example.org", hosts) {
+		t.Fatal("wildcard domain match should succeed")
+	}
+	if HostAllowed("example.org", hosts) || HostAllowed("evil-example.org", hosts) || HostAllowed("other.itu.edu.pk", hosts) {
+		t.Fatal("non-matching domains should be rejected")
+	}
+
+	svc := newTestService(&fakeRunner{})
+	svc.AllowedScope = prefixes
+	svc.AllowedHosts = hosts
+	svc.LookupIP = func(_ context.Context, host string) ([]netip.Addr, error) {
+		switch host {
+		case "in-scope.test":
+			return []netip.Addr{netip.MustParseAddr("192.168.56.42")}, nil
+		case "mixed-scope.test":
+			return []netip.Addr{netip.MustParseAddr("192.168.56.42"), netip.MustParseAddr("203.0.113.9")}, nil
+		default:
+			return nil, errors.New("no such host")
+		}
+	}
+
+	// Explicitly allowed domain stays as the hostname for Nmap and web tests.
+	scan, err := svc.ValidateScan(ScanRequest{Target: "cms.itu.edu.pk", Web: true})
+	if err != nil {
+		t.Fatalf("ValidateScan(cms.itu.edu.pk) failed: %v", err)
+	}
+	if !slices.Equal(scan.Targets, []string{"cms.itu.edu.pk"}) {
+		t.Fatalf("targets = %v, want [cms.itu.edu.pk]", scan.Targets)
+	}
+
+	// Wildcard allowed domain is accepted.
+	if _, err := svc.ValidateScan(ScanRequest{Target: "api.example.org", Web: true}); err != nil {
+		t.Fatalf("ValidateScan(api.example.org) failed: %v", err)
+	}
+
+	// Domain whose resolved IPv4 address falls inside AllowedScope is accepted
+	// and keeps its hostname intact.
+	scan, err = svc.ValidateScan(ScanRequest{Target: "in-scope.test", Web: true})
+	if err != nil {
+		t.Fatalf("ValidateScan(in-scope.test) failed: %v", err)
+	}
+	if !slices.Equal(scan.Targets, []string{"in-scope.test"}) {
+		t.Fatalf("targets = %v, want [in-scope.test]", scan.Targets)
+	}
+
+	// Domain resolving partly outside AllowedScope or unresolvable is rejected.
+	for _, target := range []string{"mixed-scope.test", "unknown.test"} {
+		if _, err := svc.ValidateScan(ScanRequest{Target: target}); err == nil {
+			t.Errorf("ValidateScan(%q) succeeded, want scope error", target)
+		}
 	}
 }
 

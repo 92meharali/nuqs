@@ -7,7 +7,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/nuqs-org/nuqs/internal/advisory"
@@ -27,6 +30,7 @@ const excludedIDs = "http-missing-security-headers"
 func nucleiArgs(dast bool) []string {
 	args := []string{
 		"-jsonl", "-silent", "-nc", // one JSON finding per line, nothing else
+		"-stats", "-si", "5", // periodic progress stats on stderr every 5s
 		"-duc", // no update checks during a scan, nuqs update does that
 		"-ni",  // no out-of-band callbacks to outside servers
 		"-or",  // leave the raw requests and responses out
@@ -40,14 +44,31 @@ func nucleiArgs(dast bool) []string {
 	return append(args, "-etags", excludedTags, "-eid", excludedIDs)
 }
 
+var nucleiPctRe = regexp.MustCompile(`Percent:\s*(\d+(?:\.\d+)?)%`)
+
 // nuclei runs Nuclei on the URLs. targets are used to match its findings
 // back to hosts and ports. It returns what it found even when Nuclei failed
 // part way.
-func (s *Scanner) nuclei(ctx context.Context, targets []Target, urls []string, dast bool) ([]Found, error) {
+func (s *Scanner) nuclei(ctx context.Context, targets []Target, urls []string, dast bool, onProgress func(frac float64)) ([]Found, error) {
 	ctx, cancel := context.WithTimeout(ctx, NucleiTimeout)
 	defer cancel()
 	var out bytes.Buffer
-	err := s.runner().Run(ctx, "nuclei", nucleiArgs(dast), strings.NewReader(strings.Join(urls, "\n")+"\n"), &out)
+	err := s.runTool(ctx, "nuclei", nucleiArgs(dast), strings.NewReader(strings.Join(urls, "\n")+"\n"), &out, func(line string) {
+		s.log("nuclei: " + line)
+		if onProgress != nil {
+			if m := nucleiPctRe.FindStringSubmatch(line); len(m) == 2 {
+				if pct, perr := strconv.ParseFloat(m[1], 64); perr == nil && pct > 0 {
+					if pct > 100 {
+						pct = 100
+					}
+					onProgress(pct / 100)
+				}
+			}
+		}
+	})
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "no templates provided for scan") {
+		err = fmt.Errorf("Nuclei templates aren't downloaded yet. Run: nuclei -update-templates")
+	}
 	return parseNuclei(&out, targets), err
 }
 

@@ -33,9 +33,12 @@ const (
 	ScanFailed    ScanStatus = "failed"  // it couldn't run at all, Error says why
 )
 
-// ErrBusy is returned when a scan is already running. We run one at a time
-// so a few clicks can't start a pile of Nmap processes.
-var ErrBusy = errors.New("a scan is already running, wait for it or stop it first")
+// DefaultMaxConcurrent is how many scans may run at the same time by default.
+const DefaultMaxConcurrent = 5
+
+// ErrBusy is returned when the maximum number of concurrent scans is already
+// running.
+var ErrBusy = errors.New("too many scans are already running, wait for one to finish or stop one first")
 
 // ErrNotFound is returned for a scan ID we don't have.
 var ErrNotFound = errors.New("no scan with that ID")
@@ -74,6 +77,7 @@ type Scan struct {
 	Started     time.Time      `json:"started"`
 	Finished    time.Time      `json:"finished,omitzero"`
 	Error       string         `json:"error,omitempty"`
+	Logs        []string       `json:"logs,omitempty"` // recent live activity lines while running
 	Report      *engine.Report `json:"report,omitempty"`
 }
 
@@ -120,6 +124,9 @@ type Scans struct {
 	// KeepSaved is how many finished scans to keep in Store, deleting the oldest
 	// ones after a new scan finishes. 0 means keep all saved scans.
 	KeepSaved int
+	// MaxConcurrent is how many scans may run at the same time. 0 means
+	// DefaultMaxConcurrent.
+	MaxConcurrent int
 
 	mu     sync.Mutex
 	list   []*entry // newest first
@@ -137,6 +144,9 @@ type entry struct {
 // time left counts down between updates. Callers hold m.mu.
 func (e *entry) snapshot() Scan {
 	s := e.scan
+	if len(e.scan.Logs) > 0 {
+		s.Logs = slices.Clone(e.scan.Logs)
+	}
 	if e.scan.Report != nil && e.scan.Status == ScanRunning {
 		report := *e.scan.Report
 		report.Targets = slices.Clone(e.scan.Report.Targets)
@@ -196,10 +206,14 @@ func (m *Scans) Start(in NewScan) (Scan, error) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	running := 0
 	for _, e := range m.list {
 		if e.scan.Status == ScanRunning {
-			return Scan{}, ErrBusy
+			running++
 		}
+	}
+	if running >= m.maxConcurrent() {
+		return Scan{}, ErrBusy
 	}
 	started := time.Now()
 	id, err := m.newID(name, in, valid, started)
@@ -230,6 +244,8 @@ func (m *Scans) Start(in NewScan) (Scan, error) {
 	case valid.WiFi:
 		e.tracker = progress.NewWiFi(e.scan.Started)
 		e.scan.Phase = e.tracker.Step()
+	case valid.Web:
+		e.tracker = progress.NewWeb(e.scan.Started, valid.WebFuzz, valid.WebZAP)
 	}
 	m.list = append([]*entry{e}, m.list...)
 	m.trim()
@@ -271,22 +287,52 @@ func (m *Scans) keep() int {
 	return m.Keep
 }
 
+func (m *Scans) maxConcurrent() int {
+	if m.MaxConcurrent <= 0 {
+		return DefaultMaxConcurrent
+	}
+	return m.MaxConcurrent
+}
+
+const maxScanLogs = 200
+
+func appendLog(logs []string, now time.Time, msg string) []string {
+	msg = strings.TrimSpace(msg)
+	if msg == "" {
+		return logs
+	}
+	line := now.Format("15:04:05") + "  " + msg
+	logs = append(logs, line)
+	if len(logs) > maxScanLogs {
+		logs = logs[len(logs)-maxScanLogs:]
+	}
+	return logs
+}
+
 func (m *Scans) run(ctx context.Context, e *entry, valid ValidatedScan) {
 	defer e.cancel()
 	rep, err := m.Service.RunValidated(ctx, valid, func(ev engine.Event) {
 		m.update(e, func(s *Scan) {
-			e.tracker.Add(ev, time.Now())
+			now := time.Now()
+			e.tracker.Add(ev, now)
 			switch ev.Kind {
+			case engine.DiscoveryStarted:
+				s.Logs = appendLog(s.Logs, now, "Starting Nmap discovery on "+strings.Join(s.Targets, ", "))
 			case engine.HostFound:
 				if s.Report == nil {
 					s.Report = &engine.Report{Targets: s.Targets, Started: s.Started, Hosts: []model.Host{}, Findings: []model.Finding{}, Errors: []engine.CheckError{}}
 				}
 				s.Report.Hosts = append(s.Report.Hosts, ev.Discovered)
 				s.HostsFound = len(s.Report.Hosts)
+				s.Logs = appendLog(s.Logs, now, fmt.Sprintf("Found %s (%d open services)", ev.Discovered.Address, len(ev.Discovered.Services)))
 			case engine.DiscoveryDone:
 				s.HostsFound = ev.Count
+				s.Logs = appendLog(s.Logs, now, fmt.Sprintf("Nmap discovery finished (%d host(s) up)", ev.Count))
 			case engine.ChecksStarted:
 				s.ChecksTotal = ev.Count
+				if ev.Count > 0 {
+					s.Logs = appendLog(s.Logs, now, fmt.Sprintf("Running %d built-in checks", ev.Count))
+				}
 			case engine.CheckDone:
 				s.ChecksDone++
 				if ev.Finding != nil {
@@ -294,7 +340,10 @@ func (m *Scans) run(ctx context.Context, e *entry, valid ValidatedScan) {
 						s.Report = &engine.Report{Targets: s.Targets, Started: s.Started, Hosts: []model.Host{}, Findings: []model.Finding{}, Errors: []engine.CheckError{}}
 					}
 					s.Report.Findings = append(s.Report.Findings, *ev.Finding)
+					s.Logs = appendLog(s.Logs, now, fmt.Sprintf("Finding [%s]: %s on %s:%d", ev.Finding.Severity, ev.Finding.Title, ev.Finding.Host, ev.Finding.Port))
 				}
+			case engine.ScanLog:
+				s.Logs = appendLog(s.Logs, now, ev.Log)
 			}
 		})
 	})

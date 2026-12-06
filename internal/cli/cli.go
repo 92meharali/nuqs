@@ -864,7 +864,7 @@ func (a *App) serve(ctx context.Context, args []string) int {
 	fs.SetOutput(a.Stderr)
 	addr := fs.String("addr", defaultAddr, "address to listen on (non-loopback requires HTTPS)")
 	nmapPath := fs.String("nmap", os.Getenv("NUQS_NMAP_PATH"), "path to the nmap binary (default: NUQS_NMAP_PATH or nmap from PATH)")
-	allowRaw := fs.String("allow", os.Getenv("NUQS_ALLOWED_TARGETS"), "comma-separated IPs or CIDRs to allow scanning, on top of this computer (127.0.0.0/8) which is always allowed")
+	allowRaw := fs.String("allow", os.Getenv("NUQS_ALLOWED_TARGETS"), "comma-separated IPs, CIDRs, or domains (like example.com or *.example.com) to allow scanning, on top of this computer (127.0.0.0/8) which is always allowed")
 	tlsCert := fs.String("tls-cert", os.Getenv("NUQS_TLS_CERT"), "path to PEM TLS certificate for HTTPS")
 	tlsKey := fs.String("tls-key", os.Getenv("NUQS_TLS_KEY"), "path to PEM TLS private key for HTTPS")
 	tlsSelfSigned := fs.Bool("tls-self-signed", false, "generate and reuse a local self-signed HTTPS certificate in the data folder")
@@ -912,7 +912,7 @@ func (a *App) serve(ctx context.Context, args []string) int {
 		fmt.Fprintf(a.Stderr, "error: --addr %q listens on the network, which requires HTTPS. Pass --tls-self-signed or --tls-cert and --tls-key.\n", *addr)
 		return ExitUsage
 	}
-	allowed, err := tools.ParseAllowedScope(*allowRaw)
+	allowed, allowedHosts, err := tools.ParseAllowedTargets(*allowRaw)
 	if err != nil {
 		fmt.Fprintln(a.Stderr, "error:", err)
 		return ExitUsage
@@ -966,6 +966,7 @@ func (a *App) serve(ctx context.Context, args []string) int {
 		WiFiChecks:   a.WiFiChecks,
 		WiFiScan:     a.WiFiScan,
 		AllowedScope: allowed,
+		AllowedHosts: allowedHosts,
 		EnforceScope: true,
 		MaxWorkers:   128,
 		StartedAt:    time.Now(),

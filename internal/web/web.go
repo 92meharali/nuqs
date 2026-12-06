@@ -465,7 +465,7 @@ func (h *Handler) scansPage(w http.ResponseWriter, r *http.Request) {
 		Sort:            sortCol,
 		Dir:             sortDir,
 		Cols:            buildScanSortCols(sortCol, sortDir),
-		SuggestedTarget: suggestedTarget(h.Service.AllowedScope),
+		SuggestedTarget: suggestedTargetFor(h.Service.AllowedScope, h.Service.AllowedHosts),
 	}
 	for _, s := range h.Scans.List() {
 		if s.Status == tools.ScanRunning {
@@ -490,7 +490,7 @@ var kinds = []kind{
 	{ID: "wifi", Name: "Wi-Fi networks", Desc: "Lists your Wi-Fi networks and whether anyone nearby can knock devices off them. Sends nothing.", Time: "Usually seconds"},
 	{ID: "quick", Name: "Quick scan", Desc: "The 100 most common ports with lighter version checks.", Time: "Usually under a minute"},
 	{ID: "full", Name: "Full scan", Desc: "The 1,000 most common ports and every check.", Time: "Usually a few minutes"},
-	{ID: "web", Name: "Web app scan", Desc: "The web ports and every check, then tests each web server found for known bugs. Can also fuzz the sites and run OWASP ZAP.", Time: "Usually a few minutes, longer with fuzzing or ZAP"},
+	{ID: "web", Name: "Web app scan", Desc: "Tests web servers for known bugs, with optional fuzzing and OWASP ZAP.", Time: "Usually a few minutes"},
 	{ID: "custom", Name: "Custom scan", Desc: "Pick the ports, host discovery and limits yourself."},
 }
 
@@ -538,7 +538,7 @@ func (h *Handler) settingsPage(w http.ResponseWriter, r *http.Request) {
 		Kind:            kinds[i],
 		PortPreset:      "top1000",
 		OpenSection:     "basic",
-		SuggestedTarget: suggestedTarget(h.Service.AllowedScope),
+		SuggestedTarget: suggestedTargetFor(h.Service.AllowedScope, h.Service.AllowedHosts),
 		Target:          strings.TrimSpace(r.URL.Query().Get("target")),
 		ScopeHint:       "You can scan this computer (127.0.0.1).",
 		LocalNetwork:    localNetwork(),
@@ -550,7 +550,7 @@ func (h *Handler) settingsPage(w http.ResponseWriter, r *http.Request) {
 	if id != "discover" && id != "wifi" {
 		data.MissingTools = h.Service.MissingWebTools()
 	}
-	if scope := tools.FormatAllowedScope(h.Service.AllowedScope); scope != "" {
+	if scope := tools.FormatAllowedTargets(h.Service.AllowedScope, h.Service.AllowedHosts); scope != "" {
 		data.ScopeHint = "You can scan this computer (127.0.0.1) and " + scope + "."
 	}
 	data.LocalNetworkAllowed = data.LocalNetwork != "" && tools.TargetAllowed(data.LocalNetwork, h.Service.AllowedScope)
@@ -1405,14 +1405,23 @@ func formatDuration(seconds float64) string {
 // suggestedTarget is one address the user may scan, for placeholders and the
 // "Scan this" button. A single host keeps that first scan quick.
 func suggestedTarget(allowed []netip.Prefix) string {
-	if len(allowed) == 0 {
-		return "127.0.0.1" // with --allow, suggest the network it was started for
+	return suggestedTargetFor(allowed, nil)
+}
+
+func suggestedTargetFor(allowed []netip.Prefix, hosts []string) string {
+	if len(allowed) > 0 {
+		p := allowed[0]
+		if p.Bits() == p.Addr().BitLen() {
+			return p.Addr().String()
+		}
+		return p.Masked().Addr().Next().String() // like 192.168.1.1 for 192.168.1.0/24
 	}
-	p := allowed[0]
-	if p.Bits() == p.Addr().BitLen() {
-		return p.Addr().String()
+	for _, h := range hosts {
+		if !strings.HasPrefix(h, "*.") && h != "" {
+			return h
+		}
 	}
-	return p.Masked().Addr().Next().String() // like 192.168.1.1 for 192.168.1.0/24
+	return "127.0.0.1" // with --allow, suggest the network or domain it was started for
 }
 
 // interfaceAddrs lists this machine's addresses. Tests swap it out.

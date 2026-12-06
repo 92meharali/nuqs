@@ -114,9 +114,9 @@ func TestProgressWhileRunning(t *testing.T) {
 	}
 }
 
-func TestOneScanAtATimeAndStop(t *testing.T) {
+func TestConcurrentScansLimitAndStop(t *testing.T) {
 	r := &blockingRunner{release: make(chan struct{})}
-	m := &Scans{Service: newTestService(r)}
+	m := &Scans{Service: newTestService(r), MaxConcurrent: 2}
 	s, err := m.Start(NewScan{Name: "  Office router  ", Kind: "quick", Settings: ScanRequest{Target: "127.0.0.1"}})
 	if err != nil {
 		t.Fatal(err)
@@ -125,8 +125,14 @@ func TestOneScanAtATimeAndStop(t *testing.T) {
 		t.Errorf("name %q", s.Name)
 	}
 
+	// A second scan can run concurrently.
+	s2, err := m.Start(NewScan{Kind: "quick", Settings: ScanRequest{Target: "127.0.0.1"}})
+	if err != nil {
+		t.Fatalf("second concurrent scan failed: %v", err)
+	}
+	// A third scan past MaxConcurrent is refused with ErrBusy.
 	if _, err := m.Start(NewScan{Kind: "quick", Settings: ScanRequest{Target: "127.0.0.1"}}); !errors.Is(err, ErrBusy) {
-		t.Errorf("second scan should be refused while one runs, got %v", err)
+		t.Errorf("scan past limit should be refused with ErrBusy, got %v", err)
 	}
 	if err := m.Stop(s.ID); err != nil {
 		t.Fatal(err)
@@ -142,19 +148,20 @@ func TestOneScanAtATimeAndStop(t *testing.T) {
 		t.Errorf("want not found, got %v", err)
 	}
 
-	// Once it's stopped a new one can start.
-	s2, err := m.Start(NewScan{Kind: "custom", Settings: ScanRequest{Target: "127.0.0.1"}})
+	// Once one stops, a new one can start while s2 is still running.
+	s3, err := m.Start(NewScan{Kind: "custom", Settings: ScanRequest{Target: "127.0.0.1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s2.KindName() != "Custom scan" {
-		t.Errorf("kind %q", s2.KindName())
+	if s3.KindName() != "Custom scan" {
+		t.Errorf("kind %q", s3.KindName())
 	}
-	if list := m.List(); len(list) != 2 || list[0].ID != s2.ID {
+	if list := m.List(); len(list) != 3 || list[0].ID != s3.ID {
 		t.Errorf("list should be newest first: %+v", list)
 	}
 	m.StopAll()
 	waitFor(t, m, s2.ID, finished)
+	waitFor(t, m, s3.ID, finished)
 }
 
 func TestScanFailsWithFriendlyError(t *testing.T) {

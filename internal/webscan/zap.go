@@ -12,7 +12,9 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nuqs-org/nuqs/internal/model"
 )
@@ -36,8 +38,10 @@ const dockerHost = "host.docker.internal"
 // is mounted, so it works the same with every Docker setup.
 const zapScript = "cat > /home/zap/plan.yaml; zap.sh -cmd -autorun /home/zap/plan.yaml >&2; cat /home/zap/zap-report.json"
 
+var zapPctRe = regexp.MustCompile(`(\d{1,3})%`)
+
 // zap runs ZAP on the targets.
-func (s *Scanner) zap(ctx context.Context, targets []Target) ([]Found, error) {
+func (s *Scanner) zap(ctx context.Context, targets []Target, onProgress func(step string, frac float64)) ([]Found, error) {
 	ctx, cancel := context.WithTimeout(ctx, ZAPTimeout)
 	defer cancel()
 	// On Linux the container shares the host's network, so it reaches
@@ -61,7 +65,70 @@ func (s *Scanner) zap(ctx context.Context, targets []Target) ([]Found, error) {
 		}
 	}
 	var out bytes.Buffer
-	err := s.runner().Run(ctx, "docker", args, strings.NewReader(zapPlan(seen)), &out)
+	var lastPullLog time.Time
+	stage := ""
+	err := s.runTool(ctx, "docker", args, strings.NewReader(zapPlan(seen)), &out, func(line string) {
+		low := strings.ToLower(line)
+		isPull := strings.Contains(low, "downloading") || strings.Contains(low, "extracting") || strings.Contains(low, "waiting") || strings.Contains(low, "verifying checksum")
+		if isPull {
+			if time.Since(lastPullLog) >= 3*time.Second {
+				lastPullLog = time.Now()
+				s.log("docker: " + line)
+			}
+			if onProgress != nil {
+				onProgress("Pulling OWASP ZAP Docker image (first run only)", 0.05)
+			}
+			return
+		}
+		if strings.Contains(low, "unable to find image") || strings.Contains(low, "pulling from") || strings.Contains(low, "pull complete") || strings.HasPrefix(low, "digest:") || strings.HasPrefix(low, "status: downloaded") {
+			s.log("docker: " + line)
+			if onProgress != nil {
+				onProgress("Pulling OWASP ZAP Docker image (first run only)", 0.08)
+			}
+			return
+		}
+		s.log("zap: " + line)
+		if onProgress == nil {
+			return
+		}
+		switch {
+		case strings.Contains(low, "job spider started"):
+			stage = "spider"
+			onProgress("ZAP: crawling with spider", 0.15)
+		case strings.Contains(low, "job spider finished"):
+			stage = ""
+			onProgress("ZAP: spider finished", 0.30)
+		case strings.Contains(low, "job passivescan-wait started"):
+			stage = "passive"
+			onProgress("ZAP: running passive scan", 0.32)
+		case strings.Contains(low, "job passivescan-wait finished"):
+			stage = ""
+			onProgress("ZAP: passive scan finished", 0.40)
+		case strings.Contains(low, "job activescan started"):
+			stage = "active"
+			onProgress("ZAP: running active scan", 0.42)
+		case strings.Contains(low, "job activescan finished"):
+			stage = ""
+			onProgress("ZAP: active scan finished", 0.92)
+		case strings.Contains(low, "job report started"):
+			stage = "report"
+			onProgress("ZAP: writing report", 0.95)
+		case strings.Contains(low, "job report finished"):
+			stage = ""
+			onProgress("ZAP: report ready", 0.98)
+		default:
+			if m := zapPctRe.FindStringSubmatch(line); len(m) == 2 {
+				if pct, perr := strconv.Atoi(m[1]); perr == nil && pct >= 0 && pct <= 100 {
+					switch stage {
+					case "spider":
+						onProgress("ZAP: crawling with spider", 0.15+0.15*float64(pct)/100)
+					case "active":
+						onProgress("ZAP: running active scan", 0.42+0.50*float64(pct)/100)
+					}
+				}
+			}
+		}
+	})
 	found, perr := parseZAP(&out, seen)
 	if err == nil && perr != nil {
 		err = perr

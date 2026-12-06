@@ -220,3 +220,26 @@ func TestWebTests(t *testing.T) {
 		t.Errorf("done: %v %q", tr.Percent(), tr.Step())
 	}
 }
+
+func TestNewWebReservesBarForWebTools(t *testing.T) {
+	tr := NewWeb(t0, false, true) // Nuclei + ZAP: 15% Nmap, 5% checks, 80% web
+	tr.Add(engine.Event{Kind: engine.DiscoveryDone, Count: 1}, t0.Add(5*time.Second))
+	tr.Add(engine.Event{Kind: engine.ChecksStarted, Count: 2}, t0.Add(5*time.Second))
+	tr.Add(engine.Event{Kind: engine.CheckDone}, t0.Add(6*time.Second))
+	tr.Add(engine.Event{Kind: engine.CheckDone}, t0.Add(7*time.Second))
+	// Must NOT jump to 99% before web tests even start.
+	if tr.Percent() < 19.9 || tr.Percent() > 20.1 {
+		t.Fatalf("after checks with ZAP enabled: got %.2f%%, want ~20%%", tr.Percent())
+	}
+	if tr.Remaining(t0.Add(7*time.Second)) != "" {
+		t.Fatalf("web scans should not show misleading ETA, got %q", tr.Remaining(t0.Add(7*time.Second)))
+	}
+	tr.Add(engine.Event{Kind: engine.WebTests, Progress: engine.ScannerProgress{Task: "ZAP: running active scan", Percent: 50}}, t0.Add(30*time.Second))
+	if tr.Percent() < 59.9 || tr.Percent() > 60.1 || tr.Step() != "ZAP: running active scan" {
+		t.Fatalf("mid-web-tests: got %.2f%% %q, want ~60%%", tr.Percent(), tr.Step())
+	}
+	tr.Add(engine.Event{Kind: engine.ScanDone}, t0.Add(60*time.Second))
+	if tr.Percent() != 100 {
+		t.Fatalf("done: got %.2f%%, want 100%%", tr.Percent())
+	}
+}

@@ -77,3 +77,11 @@ func TestScanDetailsWebTests(t *testing.T) {
 		}
 	}
 }
+
+func TestWebAppScanAllowedDomainHint(t *testing.T) {
+	h := newTestWeb(t, &fakeRunner{xml: scanXML})
+	h.Service.AllowedHosts = []string{"cms.itu.edu.pk"}
+
+	_, body := get(t, h, "/scans/new/web")
+	mustContain(t, "domain scope hint", body, "You can scan this computer (127.0.0.1) and cms.itu.edu.pk.", `placeholder="cms.itu.edu.pk"`)
+}

@@ -145,11 +145,15 @@ func TestStartRejects(t *testing.T) {
 		})
 	}
 
+	h.Scans.MaxConcurrent = 2
 	if w := do(h, http.MethodPost, "/api/scans", `{"kind":"full","settings":{"target":"127.0.0.1"}}`); w.Code != http.StatusCreated {
 		t.Fatalf("first: %d", w.Code)
 	}
+	if w := do(h, http.MethodPost, "/api/scans", `{"kind":"full","settings":{"target":"127.0.0.1"}}`); w.Code != http.StatusCreated {
+		t.Fatalf("second concurrent scan: %d", w.Code)
+	}
 	if w := do(h, http.MethodPost, "/api/scans", `{"kind":"full","settings":{"target":"127.0.0.1"}}`); w.Code != http.StatusConflict {
-		t.Errorf("second while running: %d", w.Code)
+		t.Errorf("third past limit: %d", w.Code)
 	}
 
 	r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:9002/api/scans/1/stop", nil)
@@ -168,6 +172,8 @@ func TestStartRejects(t *testing.T) {
 	if s := waitDone(t, h, "1"); s.Status != tools.ScanStopped {
 		t.Errorf("status %s", s.Status)
 	}
+	h.Scans.StopAll()
+	waitDone(t, h, "2")
 }
 
 func TestDeleteScanEndpoint(t *testing.T) {

@@ -42,6 +42,7 @@ type Progress struct {
 	ChecksTotal int              `json:"checks_total"`
 	Seconds     float64          `json:"seconds"` // how long it has run
 	Error       string           `json:"error,omitempty"`
+	Logs        []string         `json:"logs,omitempty"`
 }
 
 func (h *Handler) registerScans(mux *http.ServeMux) {
@@ -123,7 +124,7 @@ func (h *Handler) startScan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, ve.Message, http.StatusBadRequest)
 		return
 	case errors.Is(err, tools.ErrBusy):
-		http.Error(w, "A scan is already running. Wait for it to finish or stop it first.", http.StatusConflict)
+		http.Error(w, "Too many scans are already running. Wait for one to finish or stop one first.", http.StatusConflict)
 		return
 	case err != nil:
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -324,6 +325,7 @@ func (h *Handler) scanEvents(w http.ResponseWriter, r *http.Request) {
 			ChecksTotal: s.ChecksTotal,
 			Seconds:     s.Elapsed().Seconds(),
 			Error:       s.Error,
+			Logs:        s.Logs,
 		}
 		if len(progress.Hosts) > 0 {
 			last := progress.Hosts[len(progress.Hosts)-1]

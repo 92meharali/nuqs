@@ -540,3 +540,73 @@ func TestExecRunner(t *testing.T) {
 		t.Errorf("cancelled: %v", err)
 	}
 }
+
+type streamFakeRunner struct {
+	fakeRunner
+	stderr map[string][]string
+}
+
+func (f *streamFakeRunner) RunStream(ctx context.Context, name string, args []string, stdin io.Reader, stdout io.Writer, onLine func(string)) error {
+	for _, line := range f.stderr[name] {
+		if onLine != nil {
+			onLine(line)
+		}
+	}
+	return f.Run(ctx, name, args, stdin, stdout)
+}
+
+func TestStreamProgressLogsAndErrorHandling(t *testing.T) {
+	r := &streamFakeRunner{
+		fakeRunner: fakeRunner{
+			out: map[string]string{
+				"nuclei": "",
+				"docker": `{"site":[]}`,
+			},
+			errs: map[string]error{
+				"nuclei": errors.New("nuclei failed: exit status 1: [FTL] Could not run nuclei: no templates provided for scan"),
+				"docker": context.Canceled,
+			},
+		},
+		stderr: map[string][]string{
+			"docker": {
+				"Unable to find image 'zaproxy/zap-stable:latest' locally",
+				"Job spider started",
+				"Job activeScan started",
+				"Active scan progress: 50%",
+			},
+		},
+	}
+	var steps []string
+	var maxPct float64
+	var logs []string
+	sc := Scanner{
+		Runner:  r,
+		Options: Options{ZAP: true},
+		OnProgress: func(step string, pct float64) {
+			if step != "" {
+				steps = append(steps, step)
+			}
+			if pct > maxPct {
+				maxPct = pct
+			}
+		},
+		OnLog: func(line string) { logs = append(logs, line) },
+	}
+	hosts := []model.Host{{Address: "127.0.0.1", Services: []model.Service{web(8080, "http", "")}}}
+	res := sc.Run(context.Background(), hosts, []string{"127.0.0.1"})
+
+	// Missing templates should produce a friendly hint, and context.Canceled
+	// should not be recorded as a check error.
+	if len(res.Errors) != 1 || res.Errors[0].CheckID != NucleiCheck || !strings.Contains(res.Errors[0].Error, "nuclei -update-templates") {
+		t.Fatalf("unexpected errors: %+v", res.Errors)
+	}
+	if !slices.Contains(steps, "ZAP: crawling with spider") || !slices.Contains(steps, "ZAP: running active scan") {
+		t.Errorf("expected ZAP milestone steps, got %v", steps)
+	}
+	if maxPct < 50 {
+		t.Errorf("expected progress to advance, got maxPct=%.1f", maxPct)
+	}
+	if len(logs) == 0 {
+		t.Error("expected live log lines to be emitted")
+	}
+}

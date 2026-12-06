@@ -434,7 +434,7 @@ func TestRunningAndFailedScan(t *testing.T) {
 		t.Error("running scan page must not offer delete")
 	}
 	_, body = get(t, h, "/scans")
-	mustContain(t, "list while running", body, `data-watch="`+s.ID+`"`, `id="statusLabel">Scanning · 0%`)
+	mustContain(t, "list while running", body, `data-watch-row="`+s.ID+`">Scanning · 0%`)
 	h.Scans.StopAll()
 	for range 500 {
 		if got, _ := h.Scans.Get(s.ID); got.Status != tools.ScanRunning {

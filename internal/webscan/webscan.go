@@ -20,7 +20,9 @@ package webscan
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"runtime"
@@ -66,6 +68,11 @@ type Scanner struct {
 	// Progress is told what's happening, like "Testing 2 web servers with
 	// Nuclei". Optional.
 	Progress func(step string)
+	// OnProgress is told both the current step and overall web-test percent
+	// (0 to 100). Optional.
+	OnProgress func(step string, pct float64)
+	// OnLog receives concise live output lines from the web tools. Optional.
+	OnLog func(line string)
 	// GOOS picks how Docker reaches the targets. Empty means runtime.GOOS.
 	GOOS string
 }
@@ -186,45 +193,107 @@ func (s *Scanner) Run(ctx context.Context, hosts []model.Host, typed []string) R
 		return res
 	}
 	fail := func(id string, err error) {
+		if errors.Is(err, context.Canceled) {
+			return
+		}
 		res.Errors = append(res.Errors, engine.CheckError{CheckID: id, Error: err.Error()})
 	}
 
+	// Divide 0..100% of the web-tests phase across the enabled tools.
+	wNuclei := 20.0
+	wCrawl, wFuzz, wZAP := 0.0, 0.0, 0.0
+	if s.Options.Fuzz {
+		wCrawl, wFuzz = 15.0, 20.0
+	}
+	if s.Options.ZAP {
+		wZAP = 65.0
+	}
+	totalW := wNuclei + wCrawl + wFuzz + wZAP
+	scale := func(w float64) float64 { return w / totalW * 100 }
+	nucleiLo, nucleiHi := 0.0, scale(wNuclei)
+	crawlLo, crawlHi := nucleiHi, nucleiHi+scale(wCrawl)
+	fuzzLo, fuzzHi := crawlHi, crawlHi+scale(wFuzz)
+	zapLo, zapHi := fuzzHi, 100.0
+
+	s.log("Web targets: " + strings.Join(urls(targets), ", "))
+
 	nucleiOK := s.installed("nuclei", NucleiCheck, &res)
 	if nucleiOK {
-		s.progress(fmt.Sprintf("Testing %s with Nuclei", plural(len(targets), "web server", "web servers")))
-		found, err := s.nuclei(ctx, targets, urls(targets), false)
+		step := fmt.Sprintf("Testing %s with Nuclei", plural(len(targets), "web server", "web servers"))
+		s.progressPct(step, nucleiLo)
+		s.log(step + "...")
+		found, err := s.nuclei(ctx, targets, urls(targets), false, func(frac float64) {
+			s.progressPct(step, nucleiLo+(nucleiHi-nucleiLo)*frac)
+		})
 		res.Findings = append(res.Findings, found...)
 		if err != nil {
 			fail(NucleiCheck, err)
+			if !errors.Is(err, context.Canceled) {
+				s.log("Nuclei error: " + err.Error())
+			}
+		} else {
+			s.log(fmt.Sprintf("Nuclei finished (%s)", plural(len(found), "finding", "findings")))
 		}
+		s.progressPct("", nucleiHi)
 	}
 	if s.Options.Fuzz && ctx.Err() == nil {
 		switch {
 		case !nucleiOK:
 			fail(CrawlCheck, fmt.Errorf("fuzzing needs Nuclei too, so it was skipped"))
 		case s.installed("katana", CrawlCheck, &res):
-			s.progress("Crawling the web servers with Katana")
+			step := "Crawling the web servers with Katana"
+			s.progressPct(step, crawlLo)
+			s.log(step + "...")
 			links, err := s.crawl(ctx, targets)
 			if err != nil {
 				fail(CrawlCheck, err)
+				if !errors.Is(err, context.Canceled) {
+					s.log("Katana error: " + err.Error())
+				}
+			} else {
+				s.log(fmt.Sprintf("Katana found %s to fuzz", plural(len(links), "link", "links")))
 			}
+			s.progressPct("", crawlHi)
 			if len(links) > 0 && ctx.Err() == nil {
-				s.progress(fmt.Sprintf("Fuzzing %s with Nuclei", plural(len(links), "link", "links")))
-				found, err := s.nuclei(ctx, targets, links, true)
+				fuzzStep := fmt.Sprintf("Fuzzing %s with Nuclei", plural(len(links), "link", "links"))
+				s.progressPct(fuzzStep, fuzzLo)
+				s.log(fuzzStep + "...")
+				found, err := s.nuclei(ctx, targets, links, true, func(frac float64) {
+					s.progressPct(fuzzStep, fuzzLo+(fuzzHi-fuzzLo)*frac)
+				})
 				res.Findings = append(res.Findings, found...)
 				if err != nil {
 					fail(NucleiCheck, err)
+					if !errors.Is(err, context.Canceled) {
+						s.log("Nuclei fuzz error: " + err.Error())
+					}
+				} else {
+					s.log(fmt.Sprintf("Nuclei fuzzing finished (%s)", plural(len(found), "finding", "findings")))
 				}
 			}
+			s.progressPct("", fuzzHi)
 		}
 	}
 	if s.Options.ZAP && ctx.Err() == nil && s.installed("docker", ZAPCheck, &res) {
-		s.progress(fmt.Sprintf("Scanning %s with ZAP, this takes a while", plural(len(targets), "web server", "web servers")))
-		found, err := s.zap(ctx, targets)
+		step := fmt.Sprintf("Scanning %s with ZAP, this takes a while", plural(len(targets), "web server", "web servers"))
+		s.progressPct(step, zapLo)
+		s.log(step + "...")
+		found, err := s.zap(ctx, targets, func(subStep string, frac float64) {
+			if subStep == "" {
+				subStep = step
+			}
+			s.progressPct(subStep, zapLo+(zapHi-zapLo)*frac)
+		})
 		res.Findings = append(res.Findings, found...)
 		if err != nil {
 			fail(ZAPCheck, err)
+			if !errors.Is(err, context.Canceled) {
+				s.log("ZAP error: " + err.Error())
+			}
+		} else {
+			s.log(fmt.Sprintf("OWASP ZAP finished (%s)", plural(len(found), "finding", "findings")))
 		}
+		s.progressPct("", zapHi)
 	}
 	return res
 }
@@ -272,9 +341,32 @@ func (s *Scanner) goos() string {
 }
 
 func (s *Scanner) progress(step string) {
-	if s.Progress != nil {
+	if s.Progress != nil && step != "" {
 		s.Progress(step)
 	}
+}
+
+func (s *Scanner) progressPct(step string, pct float64) {
+	if s.OnProgress != nil {
+		s.OnProgress(step, pct)
+	}
+	if s.Progress != nil && step != "" {
+		s.Progress(step)
+	}
+}
+
+func (s *Scanner) log(line string) {
+	if s.OnLog != nil && line != "" {
+		s.OnLog(line)
+	}
+}
+
+func (s *Scanner) runTool(ctx context.Context, name string, args []string, stdin io.Reader, stdout io.Writer, onLine func(string)) error {
+	r := s.runner()
+	if sr, ok := r.(StreamRunner); ok {
+		return sr.RunStream(ctx, name, args, stdin, stdout, onLine)
+	}
+	return r.Run(ctx, name, args, stdin, stdout)
 }
 
 func urls(targets []Target) []string {

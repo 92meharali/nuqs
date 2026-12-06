@@ -71,6 +71,7 @@ const (
 	ChecksStarted    EventKind = "checks_started" // Count = total checks scheduled so far
 	CheckDone        EventKind = "check_done"     // one check finished on one service
 	WebTests         EventKind = "web_tests"      // Progress.Task = which web test is running, after the checks
+	ScanLog          EventKind = "scan_log"       // Log = one line of live tool output
 	ScanDone         EventKind = "scan_done"
 )
 
@@ -84,7 +85,8 @@ type Event struct {
 	Count      int
 	Err        error           // set on CheckDone when the check failed
 	Finding    *model.Finding  // set on CheckDone when the check found a vulnerability
-	Progress   ScannerProgress // set on ScanProgress
+	Progress   ScannerProgress // set on ScanProgress and WebTests
+	Log        string          // set on ScanLog for live activity output
 }
 
 // CheckError records a check that couldn't finish. It is not a finding.

@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -137,8 +138,12 @@ type Service struct {
 	NewRunner    func() nmap.Runner
 	Checks       func() []check.Check
 	AllowedScope []netip.Prefix
+	AllowedHosts []string
 	EnforceScope bool
-	MaxWorkers   int
+	// LookupIP resolves a hostname to IPv4 addresses when checking whether a
+	// domain target falls inside AllowedScope. Nil uses net.DefaultResolver.
+	LookupIP   func(ctx context.Context, host string) ([]netip.Addr, error)
+	MaxWorkers int
 	StartedAt    time.Time
 	// DataDir is where "nuqs update" keeps the CVE data. Scans match every
 	// service against it. Empty means no CVE matching.
@@ -274,7 +279,7 @@ func (s *Service) Status(addr string) Status {
 		Modules:      len(all),
 		Loaded:       ids,
 		Addr:         addr,
-		AllowedScope: FormatAllowedScope(s.AllowedScope),
+		AllowedScope: FormatAllowedTargets(s.AllowedScope, s.AllowedHosts),
 		Status:       "READY",
 	}
 }
@@ -309,14 +314,14 @@ func (s *Service) ValidateScan(req ScanRequest) (ValidatedScan, error) {
 				targets[i] = "127.0.0.1"
 				spec = "127.0.0.1"
 			}
-			if !TargetAllowed(spec, s.AllowedScope) {
-				if len(s.AllowedScope) == 0 {
+			if !s.targetAllowed(spec) {
+				if len(s.AllowedScope) == 0 && len(s.AllowedHosts) == 0 {
 					return ValidatedScan{}, &ValidationError{
-						Message: "This server only scans loopback targets (127.0.0.0/8) by default. To scan other networks, restart with: nuqs serve --allow 192.168.1.0/24",
+						Message: "This server only scans loopback targets (127.0.0.0/8) by default. To scan other networks or domains, restart with: nuqs serve --allow 192.168.1.0/24 or --allow example.com",
 					}
 				}
 				return ValidatedScan{}, &ValidationError{
-					Message: fmt.Sprintf("Target %q is outside the allowed scope (this computer and %s). Restart with --allow to expand it.", spec, FormatAllowedScope(s.AllowedScope)),
+					Message: fmt.Sprintf("Target %q is outside the allowed scope (this computer and %s). Restart with --allow to expand it.", spec, FormatAllowedTargets(s.AllowedScope, s.AllowedHosts)),
 				}
 			}
 		}
@@ -482,8 +487,11 @@ func (s *Service) RunValidated(ctx context.Context, scan ValidatedScan, onEvent 
 func (s *Service) webTests(ctx context.Context, rep *engine.Report, scan ValidatedScan, onEvent func(engine.Event)) {
 	sc := webscan.Scanner{Runner: s.WebRunner, Options: webscan.Options{Fuzz: scan.WebFuzz, ZAP: scan.WebZAP}}
 	if onEvent != nil {
-		sc.Progress = func(step string) {
-			onEvent(engine.Event{Kind: engine.WebTests, Progress: engine.ScannerProgress{Task: step}})
+		sc.OnProgress = func(step string, pct float64) {
+			onEvent(engine.Event{Kind: engine.WebTests, Progress: engine.ScannerProgress{Task: step, Percent: pct}})
+		}
+		sc.OnLog = func(line string) {
+			onEvent(engine.Event{Kind: engine.ScanLog, Log: line})
 		}
 	}
 	webscan.Merge(rep, sc.Run(ctx, rep.Hosts, scan.Targets))
@@ -653,16 +661,165 @@ func ParseAllowedScope(raw string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
+// ParseAllowedTargets parses a comma-separated list of allowed CIDRs, IP
+// addresses, or domain names (including wildcard domains like *.example.com).
+// An empty string returns nil slices, which means the default IPv4 loopback
+// scope (127.0.0.0/8).
+func ParseAllowedTargets(raw string) ([]netip.Prefix, []string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil, nil
+	}
+	var prefixes []netip.Prefix
+	var hosts []string
+	seenHosts := map[string]bool{}
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(item); err == nil {
+			prefixes = append(prefixes, p.Masked())
+			continue
+		}
+		if ip, err := netip.ParseAddr(item); err == nil {
+			prefixes = append(prefixes, netip.PrefixFrom(ip, ip.BitLen()))
+			continue
+		}
+		if host, ok := normalizeAllowedHost(item); ok {
+			if !seenHosts[host] {
+				seenHosts[host] = true
+				hosts = append(hosts, host)
+			}
+			continue
+		}
+		return nil, nil, fmt.Errorf("invalid allowed target %q: use an IP address, CIDR block, or domain (like example.com or *.example.com)", item)
+	}
+	return prefixes, hosts, nil
+}
+
+// normalizeAllowedHost checks a domain or wildcard domain (*.example.com) for
+// --allow and returns its lower-case form without a trailing dot.
+func normalizeAllowedHost(raw string) (string, bool) {
+	s := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+	prefix := ""
+	if strings.HasPrefix(s, "*.") {
+		prefix = "*."
+		s = s[2:]
+	}
+	if s == "" || len(s) > 253 || !strings.Contains(s, ".") {
+		return "", false
+	}
+	labels := strings.Split(s, ".")
+	for _, label := range labels {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", false
+		}
+		for _, r := range label {
+			if !(r == '-' || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
+				return "", false
+			}
+		}
+	}
+	// Reject all-numeric TLDs so mistyped IPv4 addresses like 999.999.999.999
+	// are not mistaken for domain names.
+	tld := labels[len(labels)-1]
+	allDigits := true
+	for _, r := range tld {
+		if r < '0' || r > '9' {
+			allDigits = false
+			break
+		}
+	}
+	if allDigits {
+		return "", false
+	}
+	return prefix + s, true
+}
+
 // FormatAllowedScope formats allowed prefixes for status responses and error messages.
 func FormatAllowedScope(allowed []netip.Prefix) string {
-	if len(allowed) == 0 {
+	return FormatAllowedTargets(allowed, nil)
+}
+
+// FormatAllowedTargets formats allowed prefixes and domains for status
+// responses, hints and error messages.
+func FormatAllowedTargets(allowed []netip.Prefix, hosts []string) string {
+	if len(allowed) == 0 && len(hosts) == 0 {
 		return ""
 	}
-	parts := make([]string, 0, len(allowed))
+	parts := make([]string, 0, len(allowed)+len(hosts))
 	for _, p := range allowed {
 		parts = append(parts, p.String())
 	}
+	parts = append(parts, hosts...)
 	return strings.Join(parts, ", ")
+}
+
+// HostAllowed reports whether a hostname matches any allowed domain or wildcard
+// pattern (such as "cms.itu.edu.pk" or "*.itu.edu.pk").
+func HostAllowed(spec string, allowedHosts []string) bool {
+	if len(allowedHosts) == 0 {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(spec), "."))
+	if host == "" {
+		return false
+	}
+	for _, pat := range allowedHosts {
+		pat = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pat), "."))
+		if pat == "" {
+			continue
+		}
+		if pat == host {
+			return true
+		}
+		if strings.HasPrefix(pat, "*.") {
+			suffix := pat[1:] // ".example.com"
+			if len(host) > len(suffix) && strings.HasSuffix(host, suffix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s *Service) targetAllowed(spec string) bool {
+	if TargetAllowed(spec, s.AllowedScope) || HostAllowed(spec, s.AllowedHosts) {
+		return true
+	}
+	if len(s.AllowedScope) == 0 || !isHostnameTarget(spec) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	addrs, err := s.lookupIP(ctx, spec)
+	if err != nil || len(addrs) == 0 {
+		return false
+	}
+	for _, addr := range addrs {
+		if !TargetAllowed(addr.Unmap().String(), s.AllowedScope) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) lookupIP(ctx context.Context, host string) ([]netip.Addr, error) {
+	if s.LookupIP != nil {
+		return s.LookupIP(ctx, host)
+	}
+	return net.DefaultResolver.LookupNetIP(ctx, "ip4", host)
+}
+
+func isHostnameTarget(spec string) bool {
+	if _, err := netip.ParsePrefix(spec); err == nil {
+		return false
+	}
+	first, _, _ := strings.Cut(spec, "-")
+	if _, err := netip.ParseAddr(first); err == nil {
+		return false
+	}
+	return true
 }
 
 // TargetAllowed reports whether a cleaned target spec falls within allowed.

@@ -67,6 +67,8 @@ type Tracker struct {
 	started     time.Time
 	steps       []step  // steps or pingSteps
 	share       float64 // how much of the bar Nmap gets
+	checksShare float64 // how much of the bar built-in checks get
+	webShare    float64 // how much of the bar web tests get
 	nmap        float64 // how far Nmap is, 0 to 1
 	lastStep    int     // index in steps of the last step Nmap was on, to spot a new batch
 	batchFrom   float64 // where the current batch starts in Nmap's part
@@ -74,7 +76,8 @@ type Tracker struct {
 	checksDone  int
 	checksTotal int
 	checking    bool
-	web         bool // the web tests are running, they come after the checks
+	web         bool    // the web tests are running, they come after the checks
+	webPct      float64 // how far the web tests are, 0 to 1
 	done        bool
 	step        string
 	shown       float64 // the highest overall fraction so far
@@ -86,13 +89,39 @@ type Tracker struct {
 
 // New starts tracking a scan that started at now.
 func New(now time.Time) *Tracker {
-	return &Tracker{started: now, steps: steps, share: nmapShare, step: "Starting Nmap", lastStep: -1, batchSize: 1}
+	return &Tracker{
+		started:     now,
+		steps:       steps,
+		share:       nmapShare,
+		checksShare: 1 - nmapShare,
+		step:        "Starting Nmap",
+		lastStep:    -1,
+		batchSize:   1,
+	}
 }
 
 // NewPingOnly tracks a host discovery scan, which is all Nmap.
 func NewPingOnly(now time.Time) *Tracker {
 	t := New(now)
-	t.steps, t.share = pingSteps, 1
+	t.steps, t.share, t.checksShare = pingSteps, 1, 0
+	return t
+}
+
+// NewWeb tracks a scan that also runs web app tests (Nuclei, and optionally
+// Katana/fuzzing and OWASP ZAP). Those take most of the runtime, so they get
+// the largest share of the bar instead of sitting at 99%.
+func NewWeb(now time.Time, fuzz, zap bool) *Tracker {
+	t := New(now)
+	switch {
+	case fuzz && zap:
+		t.share, t.checksShare, t.webShare = 0.10, 0.05, 0.85
+	case zap:
+		t.share, t.checksShare, t.webShare = 0.15, 0.05, 0.80
+	case fuzz:
+		t.share, t.checksShare, t.webShare = 0.20, 0.05, 0.75
+	default:
+		t.share, t.checksShare, t.webShare = 0.35, 0.10, 0.55
+	}
 	return t
 }
 
@@ -134,11 +163,15 @@ func (t *Tracker) Add(ev engine.Event, now time.Time) {
 	case engine.CheckDone:
 		t.checksDone++
 	case engine.WebTests:
-		// The web tools don't say how far along they are, so the bar
-		// waits near the end and only the step changes.
 		t.web = true
 		t.hasETA = false
-		t.step = ev.Progress.Task
+		if ev.Progress.Task != "" {
+			t.step = ev.Progress.Task
+		}
+		if ev.Progress.Percent > 0 {
+			pct := math.Min(math.Max(ev.Progress.Percent, 0), 100)
+			t.webPct = math.Max(t.webPct, pct/100)
+		}
 	case engine.ScanDone:
 		t.done = true
 		t.step = "Writing the report"
@@ -160,7 +193,7 @@ func (t *Tracker) update(now time.Time) {
 	case t.checksTotal > 0:
 		checks = float64(t.checksDone) / float64(t.checksTotal)
 	}
-	f := t.share*t.nmap + (1-t.share)*checks
+	f := t.share*t.nmap + t.checksShare*checks + t.webShare*t.webPct
 	if !t.done {
 		f = math.Min(f, 0.99)
 	} else {
@@ -169,8 +202,10 @@ func (t *Tracker) update(now time.Time) {
 	t.shown = math.Max(t.shown, f)
 
 	// Guess the time left from the speed so far, once there's enough to go on.
+	// Skip the ETA on web scans because external tools (Nuclei, Katana, ZAP)
+	// have unpredictable runtimes that don't scale linearly with Nmap's speed.
 	elapsed := now.Sub(t.started)
-	if t.done || t.web || t.shown < 0.03 || elapsed < 2*time.Second {
+	if t.done || t.web || t.webShare > 0 || t.shown < 0.03 || elapsed < 2*time.Second {
 		return
 	}
 	guess := time.Duration(float64(elapsed) * (1 - t.shown) / t.shown)

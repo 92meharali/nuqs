@@ -331,7 +331,7 @@ func (h *Handler) changePasswordPost(w http.ResponseWriter, r *http.Request) {
 			redirectAccount("account_error", code)
 			return
 		}
-		data := scansData{SuggestedTarget: suggestedTarget(h.Service.AllowedScope)}
+		data := scansData{SuggestedTarget: suggestedTargetFor(h.Service.AllowedScope, h.Service.AllowedHosts)}
 		for _, s := range h.Scans.List() {
 			if s.Status == tools.ScanRunning {
 				data.Running = s.ID
