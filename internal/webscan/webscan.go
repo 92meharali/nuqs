@@ -340,12 +340,6 @@ func (s *Scanner) goos() string {
 	return s.GOOS
 }
 
-func (s *Scanner) progress(step string) {
-	if s.Progress != nil && step != "" {
-		s.Progress(step)
-	}
-}
-
 func (s *Scanner) progressPct(step string, pct float64) {
 	if s.OnProgress != nil {
 		s.OnProgress(step, pct)

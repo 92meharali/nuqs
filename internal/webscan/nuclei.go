@@ -7,7 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"io"
 	"regexp"
 	"strconv"
@@ -67,7 +67,7 @@ func (s *Scanner) nuclei(ctx context.Context, targets []Target, urls []string, d
 		}
 	})
 	if err != nil && strings.Contains(strings.ToLower(err.Error()), "no templates provided for scan") {
-		err = fmt.Errorf("Nuclei templates aren't downloaded yet. Run: nuclei -update-templates")
+		err = errors.New("nuclei templates aren't downloaded yet; run: nuclei -update-templates")
 	}
 	return parseNuclei(&out, targets), err
 }

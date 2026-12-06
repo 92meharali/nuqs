@@ -144,7 +144,7 @@ type Service struct {
 	// domain target falls inside AllowedScope. Nil uses net.DefaultResolver.
 	LookupIP   func(ctx context.Context, host string) ([]netip.Addr, error)
 	MaxWorkers int
-	StartedAt    time.Time
+	StartedAt  time.Time
 	// DataDir is where "nuqs update" keeps the CVE data. Scans match every
 	// service against it. Empty means no CVE matching.
 	DataDir string
@@ -715,7 +715,7 @@ func normalizeAllowedHost(raw string) (string, bool) {
 			return "", false
 		}
 		for _, r := range label {
-			if !(r == '-' || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
+			if r != '-' && (r < 'a' || r > 'z') && (r < '0' || r > '9') {
 				return "", false
 			}
 		}
