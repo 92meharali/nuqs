@@ -2,18 +2,28 @@
 {{define "actions"}}<a class="button primary" href="/scans/new">New scan</a>{{end}}
 {{define "content"}}{{with .Data}}
 <section class="page">
-  <div class="pageHead"><h1>Scans</h1></div>
+  <div class="pageHead">
+    <h1>Scans</h1>
+    <p>Review recent runs, inspect findings, or launch a new scan.</p>
+  </div>
   {{if .Rows}}
+  <div class="summaryStrip" aria-label="Scan overview">
+    <div class="summaryCell"><span>Total scans</span><strong class="mono">{{len .Rows}}</strong></div>
+    <div class="summaryCell"><span>Finished</span><strong class="mono">{{.FinishedCount}}</strong></div>
+    <div class="summaryCell"><span>Stopped</span><strong class="mono">{{.StoppedCount}}</strong></div>
+    {{if .LatestDuration}}<div class="summaryCell"><span>Latest duration</span><strong class="mono">{{.LatestDuration}}</strong></div>{{end}}
+  </div>
   <div class="tableCard">
     <table class="list">
-      <thead><tr>{{range .Cols}}<th aria-sort="{{.Aria}}"><a class="sortLink{{if .Dir}} active {{.Dir}}{{end}}" href="{{.Href}}">{{.Label}}<span class="sortArrow" aria-hidden="true">{{if eq .Dir "asc"}}↑{{else if eq .Dir "desc"}}↓{{else}}↕{{end}}</span></a></th>{{end}}</tr></thead>
+      <thead><tr>{{range .Cols}}<th aria-sort="{{.Aria}}"><a class="sortLink{{if .Dir}} active {{.Dir}}{{end}}" href="{{.Href}}">{{.Label}}<span class="sortArrow" aria-hidden="true">{{if eq .Dir "asc"}}↑{{else if eq .Dir "desc"}}↓{{else}}↕{{end}}</span></a></th>{{end}}<th class="colArrow" aria-hidden="true"></th></tr></thead>
       <tbody>
       {{range .Rows}}<tr class="rowLink">
-        <td><a href="/scans/{{.ID}}"><strong>{{.Name}}</strong></a><small>{{join .Targets ", "}}</small></td>
+        <td><a href="/scans/{{.ID}}"><strong>{{.Name}}</strong></a><small class="mono">{{join .Targets ", "}}</small></td>
         <td>{{.KindName}}</td>
         <td><span class="statusPill {{.Class}}"{{if eq .Status "running"}} data-watch-row="{{.ID}}"{{end}}>{{.Label}}</span></td>
         <td>{{if eq .Status "running"}}<span class="none">—</span>{{else if .Settings.PingOnly}}{{if .Report}}{{len .Report.Hosts}} {{if eq (len .Report.Hosts) 1}}host{{else}}hosts{{end}} up{{end}}{{else}}{{template "counts" .Counts}}{{end}}</td>
         <td class="mono">{{clock .Started}}{{if .StartedBy}}<small>by {{.StartedBy}}</small>{{end}}</td>
+        <td class="colArrow" aria-hidden="true">›</td>
       </tr>{{end}}
       </tbody>
     </table>

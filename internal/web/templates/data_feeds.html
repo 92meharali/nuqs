@@ -8,9 +8,9 @@
         <tbody>{{range .Feeds}}
           <tr{{if eq .State "running"}} class="feedRunning"{{end}}>
             <td class="feedUse"><input type="checkbox" name="feed" value="{{.ID}}"{{if .Picked}} checked{{end}}{{if or (not $.CanEdit) $.Job.Running}} disabled{{end}} aria-label="Use {{.Name}}"></td>
-            <td><strong>{{.Name}}</strong> <span class="mono small subtle">{{.ID}}</span><small class="feedAbout">{{.About}} <span class="subtle">{{.Size}}.</span></small></td>
-            <td class="small">{{if eq .State "running"}}<span class="feedState"><span class="spinner small" aria-hidden="true"></span>Downloading…</span>
-              {{else if eq .State "waiting"}}<span class="subtle">Waiting…</span>
+            <td><strong>{{.Name}}</strong> <span class="mono small subtle">{{.ID}}</span><small class="feedAbout">{{.About}}</small></td>
+            <td class="small">{{if and $.Job.Running (eq .State "running")}}<span class="feedState"><span class="spinner small" aria-hidden="true"></span>Downloading…</span>
+              {{else if and $.Job.Running (eq .State "waiting")}}<span class="subtle">Waiting…</span>
               {{else if eq .State "done"}}<span class="feedOK">Updated just now</span>
               {{else if and .State (ne .State "skipped") (ne .State "waiting")}}<span class="feedFail" title="{{.State}}">Failed, kept the old data</span>
               {{else if not .Updated.IsZero}}{{clock .Updated}}

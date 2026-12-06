@@ -9,7 +9,14 @@
 </section>
 {{end}}{{end}}
 {{define "card"}}{{if .Soon}}<div class="typeCard disabled" aria-disabled="true">{{else}}<a class="typeCard" href="/scans/new/{{.ID}}">{{end}}
-  <span class="typeIcon {{.ID}}" aria-hidden="true"></span>
+  <span class="typeIcon {{.ID}}" aria-hidden="true">
+    {{if eq .ID "discover"}}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 4v2m0 12v2M4 12h2m12 0h2"/></svg>
+    {{else if eq .ID "wifi"}}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5.5 5.5 0 0 1 7 0M12 19.5h.01"/></svg>
+    {{else if eq .ID "quick"}}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 4 14h7l-1 7 9-11h-7z"/></svg>
+    {{else if eq .ID "full"}}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>
+    {{else if eq .ID "web"}}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M8 14h8M8 17h5"/></svg>
+    {{else}}<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5" fill="var(--panel)"/><circle cx="15" cy="17" r="2.5" fill="var(--panel)"/></svg>{{end}}
+  </span>
   <span class="typeName">{{.Name}}{{if .Soon}} <span class="soon">Coming soon</span>{{end}}</span>
   <span class="typeDesc">{{.Desc}}</span>
   {{if .Time}}<span class="typeTime">{{.Time}}</span>{{end}}

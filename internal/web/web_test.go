@@ -145,7 +145,7 @@ func TestEmptyPages(t *testing.T) {
 		t.Fatalf("/scans: %d", code)
 	}
 	mustContain(t, "/scans", body, "No scans yet", `id="tryScan"`, `data-target="127.0.0.1"`, `href="/scans/new"`,
-		`aria-current="page">`, "/static/app.js", "Checking engine…")
+		`aria-current="page">`, "/static/app.js")
 
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:9002/scans", nil))

@@ -1,11 +1,14 @@
 <!-- One scan: hosts and vulnerabilities tabs, with scan details and the severity ring on the side. -->
-{{define "actions"}}{{with .Data}}{{if eq .Status "running"}}<button type="button" id="stopScan" aria-keyshortcuts="Escape" title="Stop scan (Esc)" data-id="{{.ID}}">Stop</button>{{else}}{{if .Report}}<details class="exportMenu"><summary>Export</summary><div><a href="/api/scans/{{.ID}}/report" download>JSON</a><a href="/api/scans/{{.ID}}/report/html" download>HTML</a><a href="/scans/{{.ID}}/report/print" target="_blank" rel="noopener">PDF</a><a href="/api/scans/{{.ID}}/report/csv" download>CSV</a></div></details>{{end}}{{if .CanDelete}}<button type="button" id="deleteScan" class="dangerButton" data-id="{{.ID}}">Delete</button>{{end}}{{end}}<a class="button primary" href="/scans/new">New scan</a>{{end}}{{end}}
+{{define "actions"}}{{with .Data}}{{if eq .Status "running"}}<button type="button" id="stopScan" aria-keyshortcuts="Escape" title="Stop scan (Esc)" data-id="{{.ID}}">Stop</button>{{else}}{{if .RunAgainHref}}<a class="button" href="{{.RunAgainHref}}">Run again</a>{{end}}{{if .Report}}<details class="exportMenu"><summary>Export</summary><div><a href="/api/scans/{{.ID}}/report" download>JSON</a><a href="/api/scans/{{.ID}}/report/html" download>HTML</a><a href="/scans/{{.ID}}/report/print" target="_blank" rel="noopener">PDF</a><a href="/api/scans/{{.ID}}/report/csv" download>CSV</a></div></details>{{end}}{{if .CanDelete}}<button type="button" id="deleteScan" class="dangerButton" data-id="{{.ID}}">Delete</button>{{end}}{{end}}<a class="button primary" href="/scans/new">New scan</a>{{end}}{{end}}
 {{define "content"}}{{with .Data}}
 <section class="page" {{if eq .Status "running"}}data-watch="{{.ID}}"{{end}}>
   <div class="pageHead">
     <h1>{{.Name}}</h1>
     {{if .Description}}<p>{{.Description}}</p>{{end}}
-    <p class="bigStatus"><span class="statusPill {{.Class}}" id="statusLabel">{{.Label}}</span></p>
+    <p class="bigStatus">
+      <span class="statusPill {{.Class}}" id="statusLabel">{{.Label}}</span>
+      {{with .Diff}}<span class="diffInline">· Compared with scan #{{.PrevID}}: <span class="diffTag{{if .New}} added{{end}}">{{.New}} new</span> <span class="diffTag{{if .Fixed}} fixed{{end}}">{{.Fixed}} fixed</span> <span class="diffTag">{{.StillOpen}} still open</span></span>{{end}}
+    </p>
   </div>
 
   {{if eq .Status "running"}}
@@ -52,6 +55,15 @@
         <summary><span>Live output</span><small class="subtle" id="liveLogCount">{{len .Logs}} {{if eq (len .Logs) 1}}line{{else}}lines{{end}}</small></summary>
         <pre id="liveLog" class="liveLog mono" aria-live="off">{{if .Logs}}{{join .Logs "\n"}}{{else}}Waiting for scanner output…{{end}}</pre>
       </details>
+      {{end}}
+      {{if and .Headline (ne .Status "running")}}
+      <div class="card reportSummary">
+        <div>
+          <h2>{{.Headline}}</h2>
+          <p class="small subtle">{{.KindName}} · Started {{clock .Started}}{{if .StartedBy}} · by {{.StartedBy}}{{end}}</p>
+        </div>
+        {{if and .Report (not .Settings.PingOnly)}}<div>{{template "counts" .Counts}}</div>{{end}}
+      </div>
       {{end}}
       {{if .Report}}
       {{if .Settings.WiFi}}

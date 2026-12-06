@@ -70,6 +70,7 @@ type Updates struct {
 	mu     sync.Mutex
 	job    FeedJob
 	cancel context.CancelFunc
+	gen    uint64
 }
 
 func (u *Updates) dir() string { return u.Service.DataDir }
@@ -163,28 +164,32 @@ func (u *Updates) Start(only []string) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	u.cancel = cancel
+	u.gen++
+	gen := u.gen
 	u.job = FeedJob{Running: true, Started: time.Now(), states: map[string]string{}}
 	for _, id := range choice.Picked() {
 		u.job.states[id] = "waiting"
 	}
 	up := u.updater()
 	up.Use = choice
-	up.Log = func(format string, a ...any) { u.log(fmt.Sprintf(format, a...)) }
+	up.Log = func(format string, a ...any) { u.log(gen, fmt.Sprintf(format, a...)) }
 	up.OnFeed = func(feed, state string) {
 		u.mu.Lock()
-		u.job.states[feed] = state
+		if u.gen == gen && u.job.Running {
+			u.job.states[feed] = state
+		}
 		u.mu.Unlock()
 	}
-	go u.run(ctx, up, products)
+	go u.run(ctx, cancel, gen, up, products)
 	return nil
 }
 
-func (u *Updates) run(ctx context.Context, up *advisory.Updater, products []string) {
-	defer u.cancel()
+func (u *Updates) run(ctx context.Context, cancel context.CancelFunc, gen uint64, up *advisory.Updater, products []string) {
+	defer cancel()
 	_, res, err := up.Update(ctx, products)
 	var rm *RematchResult
 	if err == nil && u.Scans != nil && u.Scans.Store != nil {
-		u.log("Checking saved scans against the new data...")
+		u.log(gen, "Checking saved scans against the new data...")
 		r, rerr := u.Scans.Rematch(time.Now())
 		if rerr != nil {
 			res.Warnings = append(res.Warnings, "retro-scan: "+rerr.Error())
@@ -194,7 +199,15 @@ func (u *Updates) run(ctx context.Context, up *advisory.Updater, products []stri
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.gen != gen {
+		return
+	}
 	u.job.Running, u.job.Finished, u.job.Result, u.job.Rematch = false, time.Now(), res, rm
+	for k, v := range u.job.states {
+		if v == "running" || v == "waiting" {
+			delete(u.job.states, k)
+		}
+	}
 	switch {
 	case errors.Is(err, context.Canceled):
 		u.job.Error = "Stopped. The data from before is still there."
@@ -204,9 +217,12 @@ func (u *Updates) run(ctx context.Context, up *advisory.Updater, products []stri
 }
 
 // log keeps the last lines of progress.
-func (u *Updates) log(line string) {
+func (u *Updates) log(gen uint64, line string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.gen != gen {
+		return
+	}
 	u.job.Log = append(u.job.Log, line)
 	if n := len(u.job.Log); n > 8 {
 		u.job.Log = u.job.Log[n-8:]
@@ -219,6 +235,14 @@ func (u *Updates) Stop() {
 	defer u.mu.Unlock()
 	if u.job.Running && u.cancel != nil {
 		u.cancel()
+		u.job.Running = false
+		u.job.Finished = time.Now()
+		u.job.Error = "Stopped. The data from before is still there."
+		for k, v := range u.job.states {
+			if v == "running" || v == "waiting" {
+				delete(u.job.states, k)
+			}
+		}
 	}
 }
 

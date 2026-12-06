@@ -324,6 +324,10 @@ type scansData struct {
 	Dir             string
 	Cols            []scanSortCol
 	SuggestedTarget string
+	FinishedCount   int
+	StoppedCount    int
+	FailedCount     int
+	LatestDuration  string
 }
 
 func readScansSort(q url.Values) (col, dir string) {
@@ -467,9 +471,22 @@ func (h *Handler) scansPage(w http.ResponseWriter, r *http.Request) {
 		Cols:            buildScanSortCols(sortCol, sortDir),
 		SuggestedTarget: suggestedTargetFor(h.Service.AllowedScope, h.Service.AllowedHosts),
 	}
+	var latestTime time.Time
 	for _, s := range h.Scans.List() {
 		if s.Status == tools.ScanRunning {
 			data.Running = s.ID
+		}
+		switch s.Status {
+		case tools.ScanStopped:
+			data.StoppedCount++
+		case tools.ScanFailed:
+			data.FailedCount++
+		case tools.ScanCompleted:
+			data.FinishedCount++
+		}
+		if s.Started.After(latestTime) {
+			latestTime = s.Started
+			data.LatestDuration = formatDuration(s.Elapsed().Seconds())
 		}
 		data.Rows = append(data.Rows, scanRow{Scan: s, Label: statusLabel(s), Class: statusClass(s), Counts: countOf(s.Report)})
 	}
@@ -867,21 +884,70 @@ func groupByFix(findings []model.Finding, checks []check.Check) []fixRow {
 
 type detail struct{ Label, Value string }
 
+type scanDiffSummary struct {
+	PrevID    int64
+	New       int
+	Fixed     int
+	StillOpen int
+}
+
 type scanData struct {
 	tools.Scan
-	Tab        string // "hosts", "vulns" or "fixes"
-	Label      string
-	Class      string
-	CanDelete  bool
-	Counts     sevCounts
-	Donut      template.CSS
-	Hosts      []hostRow
-	Vulns      []vulnRow
-	Fixes      []fixRow
-	Filters    findingFilters
-	TotalVulns int
-	Errors     []engine.CheckError
-	Details    []detail
+	Tab          string // "hosts", "vulns" or "fixes"
+	Label        string
+	Class        string
+	Headline     string
+	RunAgainHref string
+	CanDelete    bool
+	Counts       sevCounts
+	Donut        template.CSS
+	Diff         *scanDiffSummary
+	Hosts        []hostRow
+	Vulns        []vulnRow
+	Fixes        []fixRow
+	Filters      findingFilters
+	TotalVulns   int
+	Errors       []engine.CheckError
+	Details      []detail
+}
+
+func scanSummaryHeadline(s tools.Scan, c sevCounts) string {
+	if s.Report == nil {
+		return ""
+	}
+	if s.Settings.PingOnly {
+		n := len(s.Report.Hosts)
+		if n == 1 {
+			return "1 host discovered"
+		}
+		return fmt.Sprintf("%d hosts discovered", n)
+	}
+	total := c.Total()
+	if total == 0 {
+		if s.Settings.WiFi {
+			n := len(s.Report.AccessPoints)
+			if n == 1 {
+				return "1 Wi-Fi network checked · no issues"
+			}
+			return fmt.Sprintf("%d Wi-Fi networks checked · no issues", n)
+		}
+		return "No vulnerabilities found"
+	}
+	if total == 1 {
+		switch {
+		case c.Critical == 1:
+			return "1 critical finding"
+		case c.High == 1:
+			return "1 high-severity finding"
+		case c.Medium == 1:
+			return "1 medium-severity finding"
+		case c.Low == 1:
+			return "1 low-severity finding"
+		default:
+			return "1 informational finding"
+		}
+	}
+	return fmt.Sprintf("%d findings across scanned targets", total)
 }
 
 func (h *Handler) canDeleteScan(r *http.Request, s tools.Scan) bool {
@@ -905,6 +971,30 @@ func (h *Handler) scanPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := scanData{Scan: s, Tab: "hosts", Label: statusLabel(s), Class: statusClass(s), CanDelete: h.canDeleteScan(r, s), Counts: countOf(s.Report)}
+	data.Headline = scanSummaryHeadline(s, data.Counts)
+	if s.Status != tools.ScanRunning {
+		kindID := s.Kind
+		if !slices.ContainsFunc(kinds, func(k kind) bool { return k.ID == kindID && !k.Soon }) {
+			kindID = "full"
+		}
+		if s.Settings.WiFi {
+			data.RunAgainHref = "/scans/new/wifi"
+		} else if len(s.Targets) > 0 {
+			data.RunAgainHref = "/scans/new/" + kindID + "?target=" + url.QueryEscape(strings.Join(s.Targets, ", "))
+		}
+	}
+	if h.Scans.Store != nil && s.Report != nil && s.Status != tools.ScanRunning && !s.Settings.PingOnly && !s.Settings.WiFi {
+		if curID, err := strconv.ParseInt(s.ID, 10, 64); err == nil && curID > 0 {
+			if d, err := tools.Compare(h.Scans.Store, 0, curID); err == nil {
+				data.Diff = &scanDiffSummary{
+					PrevID:    d.Old.ID,
+					New:       len(d.Added),
+					Fixed:     len(d.Fixed),
+					StillOpen: len(d.Open),
+				}
+			}
+		}
+	}
 	query := r.URL.Query()
 	if query.Get("tab") == "vulns" {
 		data.Tab = "vulns"
