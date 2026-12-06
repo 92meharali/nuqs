@@ -266,11 +266,16 @@ if (form) {
   }
 
   // The scan type keeps its name, changing one of its settings only adds a "modified" tag.
-  const tracked = ["portPreset", "ports", "udp", "lightVersion", "hostDiscovery", "timeout", "workers"].filter(byId);
+  const tracked = ["portPreset", "ports", "udp", "lightVersion", "hostDiscovery", "webTests", "webFuzz", "webZAP", "timeout", "workers"].filter(byId);
   const valueOf = id => byId(id).type === "checkbox" ? byId(id).checked : byId(id).value.trim();
   const defaults = Object.fromEntries(tracked.map(id => [id, valueOf(id)]));
   function updateModified() {
     byId("modifiedTag").hidden = form.dataset.kind === "custom" || tracked.every(id => valueOf(id) === defaults[id]);
+  }
+
+  // Fuzzing and ZAP build on the Nuclei tests, so ticking either ticks those too.
+  for (const id of ["webFuzz", "webZAP"]) {
+    if (byId(id)) byId(id).addEventListener("change", () => { if (byId(id).checked) byId("webTests").checked = true; });
   }
 
   form.addEventListener("input", () => { toggleCustomPorts(); updateModified(); });
@@ -292,7 +297,7 @@ if (form) {
   const portSettings = {
     top1000: {ports: "", top_ports: 0},
     top100: {ports: "", top_ports: 100},
-    web: {ports: "80,443,8080,8443", top_ports: 0},
+    web: {ports: "80,443,3000,5000,8000,8080,8443,8888", top_ports: 0},
     all: {ports: "1-65535", top_ports: 0}
   };
 
@@ -331,7 +336,10 @@ if (form) {
           timeout: byId("timeout").value.trim(),
           workers: byId("workers").valueAsNumber,
           ssh_user: text("sshUser"),
-          ssh_password: byId("sshPassword") ? byId("sshPassword").value : ""
+          ssh_password: byId("sshPassword") ? byId("sshPassword").value : "",
+          web: checked("webTests"),
+          web_fuzz: checked("webFuzz"),
+          web_zap: checked("webZAP")
         }
       });
     } catch (err) {

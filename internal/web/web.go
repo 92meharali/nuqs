@@ -490,6 +490,7 @@ var kinds = []kind{
 	{ID: "wifi", Name: "Wi-Fi networks", Desc: "Lists your Wi-Fi networks and whether anyone nearby can knock devices off them. Sends nothing.", Time: "Usually seconds"},
 	{ID: "quick", Name: "Quick scan", Desc: "The 100 most common ports with lighter version checks.", Time: "Usually under a minute"},
 	{ID: "full", Name: "Full scan", Desc: "The 1,000 most common ports and every check.", Time: "Usually a few minutes"},
+	{ID: "web", Name: "Web app scan", Desc: "The web ports and every check, then tests each web server found for known bugs. Can also fuzz the sites and run OWASP ZAP.", Time: "Usually a few minutes, longer with fuzzing or ZAP"},
 	{ID: "custom", Name: "Custom scan", Desc: "Pick the ports, host discovery and limits yourself."},
 }
 
@@ -520,6 +521,10 @@ type settingsData struct {
 	PingOnly            bool // Host discovery: no ports, no checks
 	WiFi                bool // Wi-Fi networks: network names instead of targets, no other sections
 	Privileged          bool // Nmap can use ICMP, ARP and UDP
+	Web                 bool // Web app scan: the Nuclei tests are always on
+	// MissingTools says how to install each web test tool that isn't
+	// installed, by name: "nuclei", "katana" and "docker".
+	MissingTools map[string]string
 }
 
 func (h *Handler) settingsPage(w http.ResponseWriter, r *http.Request) {
@@ -540,13 +545,20 @@ func (h *Handler) settingsPage(w http.ResponseWriter, r *http.Request) {
 		PingOnly:        id == "discover",
 		WiFi:            id == "wifi",
 		Privileged:      h.Service.CanSendRaw(),
+		Web:             id == "web",
+	}
+	if id != "discover" && id != "wifi" {
+		data.MissingTools = h.Service.MissingWebTools()
 	}
 	if scope := tools.FormatAllowedScope(h.Service.AllowedScope); scope != "" {
 		data.ScopeHint = "You can scan this computer (127.0.0.1) and " + scope + "."
 	}
 	data.LocalNetworkAllowed = data.LocalNetwork != "" && tools.TargetAllowed(data.LocalNetwork, h.Service.AllowedScope)
-	if id == "quick" {
+	switch id {
+	case "quick":
 		data.PortPreset, data.LightVersion = "top100", true
+	case "web":
+		data.PortPreset = "web"
 	}
 	title := "New " + strings.ToLower(kinds[i].Name)
 	if data.WiFi {
@@ -974,6 +986,16 @@ func scanDetails(s tools.Scan) []detail {
 	if s.Settings.PingOnly {
 		ports = "None, only finds hosts"
 	}
+	var web []string
+	if s.Settings.Web || s.Settings.WebFuzz || s.Settings.WebZAP {
+		web = append(web, "Nuclei")
+	}
+	if s.Settings.WebFuzz {
+		web = append(web, "crawl and fuzz")
+	}
+	if s.Settings.WebZAP {
+		web = append(web, "OWASP ZAP")
+	}
 	if s.Settings.WiFi {
 		out := []detail{{"Type", s.KindName()}, {"Networks", strings.ReplaceAll(strings.Join(s.Targets, ", "), tools.WiFiTargetPrefix, "")}, {"Started", s.Started.Local().Format("Jan 2, 15:04:05")}}
 		if !s.Finished.IsZero() {
@@ -986,8 +1008,11 @@ func scanDetails(s tools.Scan) []detail {
 		{"Targets", strings.Join(s.Targets, ", ")},
 		{"Ports", ports},
 		{"Host discovery", discovery},
-		{"Started", s.Started.Local().Format("Jan 2, 15:04:05")},
 	}
+	if len(web) > 0 {
+		out = append(out, detail{"Web tests", strings.Join(web, ", ")})
+	}
+	out = append(out, detail{"Started", s.Started.Local().Format("Jan 2, 15:04:05")})
 	if s.StartedBy != "" {
 		out = append(out, detail{"Started by", s.StartedBy})
 	}

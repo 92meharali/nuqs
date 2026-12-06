@@ -189,6 +189,8 @@ a.typeCard:hover {transform:translateY(-2px);box-shadow:var(--shadow),0 6px 18px
 .typeIcon.full::after {inset:8px;border-width:3px;border-color:var(--text)}
 .typeIcon.custom::after {inset:10px 8px;border-radius:2px}
 .typeIcon.wifi::after {inset:9px 7px 13px;border-radius:50% 50% 0 0;border-bottom:none}
+.typeIcon.web::after {inset:9px 8px;border-radius:3px;border-top-width:5px}
+.toolMissing {display:block;margin-top:2px;color:var(--high)}
 .soon {font:600 10px var(--mono);padding:1px 6px;border-radius:5px;border:1px solid var(--line);color:var(--sub)}
 
 /* New scan settings, laid out like System Settings. */

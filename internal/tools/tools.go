@@ -489,6 +489,22 @@ func (s *Service) webTests(ctx context.Context, rep *engine.Report, scan Validat
 	webscan.Merge(rep, sc.Run(ctx, rep.Hosts, scan.Targets))
 }
 
+// MissingWebTools says how to install each web test tool that isn't
+// installed, by name: "nuclei", "katana" and "docker". Empty when all are.
+func (s *Service) MissingWebTools() map[string]string {
+	var r webscan.Runner = webscan.ExecRunner{}
+	if s.WebRunner != nil {
+		r = s.WebRunner
+	}
+	missing := map[string]string{}
+	for _, tool := range []string{"nuclei", "katana", "docker"} {
+		if _, err := r.LookPath(tool); err != nil {
+			missing[tool] = webscan.InstallHint(tool, runtime.GOOS)
+		}
+	}
+	return missing
+}
+
 // nmapScanner lets the engine follow Nmap's own progress while it runs.
 type nmapScanner struct{ nmap.Scanner }
 

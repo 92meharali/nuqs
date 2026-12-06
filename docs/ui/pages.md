@@ -31,10 +31,12 @@ The home page, like the scan list in other scanners:
 
 Two steps, the usual scanner flow:
 
-1. **Pick a scan type** from cards grouped into Discovery and Vulnerabilities: Host discovery (only finds which devices are up), Quick, Full and Custom
+1. **Pick a scan type** from cards grouped into Discovery and Vulnerabilities: Host discovery (only finds which devices are up), Wi-Fi networks, Quick, Full, Web app scan and Custom
 2. **Settings** for that type, in sections on the left like System Settings:
    - **Basic:** name, description and targets, with a live address count, a **Use my network** button, and a check before scans over 1,024 addresses
    - **Discovery:** port presets in plain words, UDP, faster service detection, and how to find hosts (Auto, ICMP, ARP, TCP or every address)
+   - **Credentials:** SSH username and password for a logged in scan
+   - **Web apps:** Nuclei tests, crawl and fuzz, and OWASP ZAP, each saying how to install its tool when it's missing. A web app scan picks the web ports and always runs the Nuclei tests
    - **Advanced:** check timeout and checks at once
    - **Launch** and **Cancel** in the toolbar. Changing a setting keeps the type and adds a **modified** tag
 - If the target isn't in the allowed list, it says so before the scan starts, not after

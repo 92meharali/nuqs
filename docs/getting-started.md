@@ -223,7 +223,7 @@ Install them with `brew install nuclei katana` on macOS, or `go install` from th
 - **Findings** use the tool's rule as their check, like `nuclei-git-config` or `zap-40012`, and say where it matched. ZAP's findings below high confidence are **inferred**. A missing tool is listed under "Checks that could not finish", the rest of the scan still works.
 - **Docker.** On Linux ZAP uses the host's network, so it reaches everything this computer can. With Docker Desktop or Colima, targets on 127.0.0.1 are reached through `host.docker.internal`.
 
-The JSON API takes the same as `"web"`, `"web_fuzz"` and `"web_zap"` in a scan's settings, and the `web` scan type is a web app scan.
+In the web UI, pick **Web app scan** on the new scan page, or tick the tests in the **Web apps** section of any scan's settings. It says which tools aren't installed and how to get them. The scan's details say which web tests ran. The JSON API takes the same as `"web"`, `"web_fuzz"` and `"web_zap"` in a scan's settings, and `"kind": "web"` is a web app scan.
 
 To try it, `lab/web/docker-compose.yml` runs OWASP Juice Shop, a shop full of web bugs on purpose, on 127.0.0.1:13000. The commands are at the top of the file.
 

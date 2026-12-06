@@ -11,7 +11,8 @@
     <nav class="sections" aria-label="Settings">
       <a href="#basic" data-section="basic">Basic</a>
       {{if not .WiFi}}<a href="#discovery" data-section="discovery">Discovery</a>
-      {{if not .PingOnly}}<a href="#credentials" data-section="credentials">Credentials</a>{{end}}
+      {{if not .PingOnly}}<a href="#credentials" data-section="credentials">Credentials</a>
+      <a href="#web" data-section="web">Web apps</a>{{end}}
       <a href="#advanced" data-section="advanced">Advanced</a>{{end}}
     </nav>
     <div class="sectionPanes">
@@ -45,7 +46,7 @@
           <select id="portPreset">
             <option value="top1000"{{if eq .PortPreset "top1000"}} selected{{end}}>The 1,000 most common ports</option>
             <option value="top100"{{if eq .PortPreset "top100"}} selected{{end}}>The 100 most common ports (faster)</option>
-            <option value="web">Web ports (80, 443, 8080, 8443)</option>
+            <option value="web"{{if eq .PortPreset "web"}} selected{{end}}>Web ports (80, 443, 3000, 5000, 8000, 8080, 8443, 8888)</option>
             <option value="all">All 65,535 ports (slow)</option>
             <option value="custom">Let me type them</option>
           </select>
@@ -83,6 +84,22 @@
           <small>Only used for this scan and never saved, so enter it again next time. Nuqs remembers each host's SSH key and won't send the password if it changes.</small>
         </label>
         <p class="small">Matching packages needs the data for that OS, like Debian packages. Pick it in <a href="/data">Vulnerability data</a>.</p>
+      </fieldset>
+      <fieldset class="pane" id="web">
+        <legend>Web apps</legend>
+        <p class="paneNote">Nmap only says a web server is there. These test the app on it, on every web server the scan finds. The tools only get those servers, and nothing is sent anywhere else.</p>
+        <label class="check">
+          <input type="checkbox" id="webTests"{{if .Web}} checked disabled{{end}}>
+          <span><strong>Test web servers with Nuclei</strong><small>Known CVEs, exposed files like .git and .env, default logins, admin panels and misconfigurations. Safe, it leaves out anything that can break or change the site.{{if .Web}} Always on for a web app scan.{{end}}{{with index .MissingTools "nuclei"}} <span class="toolMissing">{{.}}</span>{{end}}</small></span>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="webFuzz">
+          <span><strong>Crawl and fuzz the sites</strong><small>Katana crawls each site, then Nuclei tries XSS, SQL injection and more on every link with parameters. Sends real attacks that can change data, only use it on apps you own.{{with index .MissingTools "katana"}} <span class="toolMissing">{{.}}</span>{{end}}</small></span>
+        </label>
+        <label class="check">
+          <input type="checkbox" id="webZAP">
+          <span><strong>Run OWASP ZAP's active scan</strong><small>The deepest test, it crawls each site and attacks it from Docker. Sends real attacks too and takes up to about an hour.{{with index .MissingTools "docker"}} <span class="toolMissing">{{.}}</span>{{end}}</small></span>
+        </label>
       </fieldset>{{end}}
       <fieldset class="pane" id="advanced">
         <legend>Advanced</legend>
