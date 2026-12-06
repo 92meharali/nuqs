@@ -1,0 +1,10 @@
+# OWASP Juice Shop, a shop full of web bugs on purpose, for trying the web tests. 127.0.0.1 only, never expose it.
+#
+#   docker compose -f lab/web/docker-compose.yml -p nuqs-web-lab up -d
+#   nuqs scan --web -p 13000 localhost                 (Nuclei, safe)
+#   nuqs scan --web-fuzz --web-zap -p 13000 localhost  (fuzzing and ZAP, sends attacks)
+#   docker compose -f lab/web/docker-compose.yml -p nuqs-web-lab down
+services:
+  juice-shop:
+    image: bkimminich/juice-shop:v20.5.0
+    ports: ["127.0.0.1:13000:3000"]

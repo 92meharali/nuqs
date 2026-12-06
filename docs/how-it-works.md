@@ -13,7 +13,8 @@ targets ──► target.Parse ──► Nmap ──► hosts + services ──�
 4. **Run checks in parallel.** Each check gets its own timeout. If a check errors, hangs or even panics, it's recorded and the scan keeps going.
 5. **Log in, if asked.** With an SSH username and password we log in to each host Nmap found SSH on, check its host key, and read the OS and installed packages with one read-only command (see `internal/hostinfo`). The password is never saved.
 6. **Match known CVEs.** Every service's product and version (from Nmap's CPE) is checked against the CVE data `nuqs update` downloaded (see `internal/advisory`). Each CVE that affects it becomes a finding, like a check would. Installed packages are matched against their distro's own advisories from OSV, so backported fixes count.
-7. **Report.** Findings are sorted most urgent first (known exploited CVEs, then severity, then EPSS), with evidence and a fix.
+7. **Test web apps, if asked.** With `--web`, every web server Nmap found gets tested by Nuclei, and with `--web-fuzz` and `--web-zap` by Katana and OWASP ZAP too (see `internal/webscan`). They're separate programs, like Nmap, and only get URLs of hosts this scan found. When Nuclei proves a CVE that version matching only guessed, that CVE finding turns confirmed.
+8. **Report.** Findings are sorted most urgent first (known exploited CVEs, then severity, then EPSS), with evidence and a fix.
 
 ## Where the code lives
 

@@ -47,7 +47,7 @@ var ErrRunning = errors.New("can't delete a scan that is still running, stop it 
 type NewScan struct {
 	Name        string      `json:"name"`
 	Description string      `json:"description"`
-	Kind        string      `json:"kind"` // discover, wifi, quick, full or custom
+	Kind        string      `json:"kind"` // discover, wifi, quick, full, web or custom
 	Settings    ScanRequest `json:"settings"`
 	// StartedBy records the authenticated username that launched the scan.
 	// Ignored in JSON so API clients cannot spoof another user.
@@ -99,6 +99,8 @@ func KindName(kind string) string {
 		return "Host discovery"
 	case "wifi":
 		return "Wi-Fi scan"
+	case "web":
+		return "Web app scan"
 	case "cli":
 		return "Command line scan"
 	default:
@@ -174,8 +176,12 @@ func (m *Scans) Start(in NewScan) (Scan, error) {
 		if !in.Settings.PingOnly {
 			return Scan{}, &ValidationError{Message: "Host discovery only pings, set ping_only too."}
 		}
+	case "web":
+		if !valid.Web {
+			return Scan{}, &ValidationError{Message: "A web app scan needs web set too."}
+		}
 	default:
-		return Scan{}, &ValidationError{Message: "Pick a scan type: discover, wifi, quick, full or custom."}
+		return Scan{}, &ValidationError{Message: "Pick a scan type: discover, wifi, quick, full, web or custom."}
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {

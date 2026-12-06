@@ -18,6 +18,9 @@
 //     whole bar is finding hosts, then names, then asking each for its
 //     NetBIOS name. Otherwise it would sit near 8% and the time left would
 //     be ten times too long.
+//   - Web tests (Nuclei, Katana, ZAP) run after the checks and don't report
+//     how far along they are. The bar waits near the end, the step says
+//     which tool is running, and there's no time left guess.
 //   - The bar never goes backwards, and stays below 100% until the scan is done.
 //   - Time left comes from how fast the bar has moved so far, smoothed so it
 //     doesn't jump around, and it counts down between updates.
@@ -71,6 +74,7 @@ type Tracker struct {
 	checksDone  int
 	checksTotal int
 	checking    bool
+	web         bool // the web tests are running, they come after the checks
 	done        bool
 	step        string
 	shown       float64 // the highest overall fraction so far
@@ -129,13 +133,19 @@ func (t *Tracker) Add(ev engine.Event, now time.Time) {
 		t.step = "Running checks"
 	case engine.CheckDone:
 		t.checksDone++
+	case engine.WebTests:
+		// The web tools don't say how far along they are, so the bar
+		// waits near the end and only the step changes.
+		t.web = true
+		t.hasETA = false
+		t.step = ev.Progress.Task
 	case engine.ScanDone:
 		t.done = true
 		t.step = "Writing the report"
 	default:
 		return
 	}
-	if t.checking && t.checksTotal > 0 && !t.done {
+	if t.checking && t.checksTotal > 0 && !t.done && !t.web {
 		t.step = fmt.Sprintf("Running checks, %d of %d done", t.checksDone, t.checksTotal)
 	}
 	t.update(now)
@@ -160,7 +170,7 @@ func (t *Tracker) update(now time.Time) {
 
 	// Guess the time left from the speed so far, once there's enough to go on.
 	elapsed := now.Sub(t.started)
-	if t.done || t.shown < 0.03 || elapsed < 2*time.Second {
+	if t.done || t.web || t.shown < 0.03 || elapsed < 2*time.Second {
 		return
 	}
 	guess := time.Duration(float64(elapsed) * (1 - t.shown) / t.shown)

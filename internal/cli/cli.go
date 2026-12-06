@@ -34,6 +34,7 @@ import (
 	"github.com/nuqs-org/nuqs/internal/target"
 	"github.com/nuqs-org/nuqs/internal/tools"
 	"github.com/nuqs-org/nuqs/internal/web"
+	"github.com/nuqs-org/nuqs/internal/webscan"
 	"github.com/nuqs-org/nuqs/internal/wifi"
 )
 
@@ -84,12 +85,16 @@ type App struct {
 	ReadPassword func(prompt string) (string, error)
 	// Privileged says Nmap can send raw packets. Nil means nmap.Privileged.
 	Privileged func() bool
+	// WebRunner runs Nuclei, Katana and Docker for --web. Nil means the
+	// real programs. Tests replace it.
+	WebRunner webscan.Runner
 }
 
 const usage = `Nuqs is a non-overengineered vulnerability assessment tool.
 
 Usage:
   nuqs scan [flags] <target>...        scan targets (IP, CIDR, range like 10.0.0.1-20, or hostname)
+  nuqs scan --web [flags] <target>...  also test every web server found (Nuclei, add --web-fuzz or --web-zap to go deeper)
   nuqs history [-n 20] [--json]        list saved scans, newest first
   nuqs assets [--json] [address]       every device your scans have seen, or one of them
   nuqs show [--json] <id>              print a saved scan again
@@ -180,6 +185,9 @@ func (a *App) scan(ctx context.Context, args []string) int {
 	sshUser := fs.String("ssh-user", "", "log in over SSH as this user to check installed packages (asks for the password, or set NUQS_SSH_PASSWORD)")
 	wifiScan := fs.Bool("wifi", false, "check Wi-Fi networks instead of hosts: list them and say if they can be deauthed (sends nothing)")
 	ssids := fs.String("ssid", "", `with --wifi, the network names or BSSIDs to check, like "Home,Home-5G" (default: the network this computer is on)`)
+	webTests := fs.Bool("web", false, "also test every web server found with Nuclei's safe templates (needs nuclei)")
+	webFuzz := fs.Bool("web-fuzz", false, "also crawl the sites with Katana and fuzz the links for XSS, SQL injection and more, sends attacks (needs nuclei and katana, turns on --web)")
+	webZAP := fs.Bool("web-zap", false, "also run OWASP ZAP's crawl and active scan, sends attacks and takes a while (needs Docker, turns on --web)")
 	fs.Usage = func() {
 		fmt.Fprintln(a.Stderr, "Usage: nuqs scan [flags] <target>...")
 		fmt.Fprintln(a.Stderr, "       nuqs scan --wifi [--ssid names] [flags]")
@@ -220,7 +228,12 @@ func (a *App) scan(ctx context.Context, args []string) int {
 			return ExitUsage
 		}
 	}
+	web := *webTests || *webFuzz || *webZAP
 	if *wifiScan || *ssids != "" {
+		if web {
+			fmt.Fprintln(a.Stderr, "--wifi doesn't test web servers, drop --web, --web-fuzz and --web-zap")
+			return ExitUsage
+		}
 		return a.scanWiFi(ctx, fs, specs, *ssids, *asJSON, *noSave, keep, *failOn, failAt)
 	}
 	if len(specs) == 0 {
@@ -272,6 +285,7 @@ func (a *App) scan(ctx context.Context, args []string) int {
 		WiFiScan:   a.WiFiScan,
 		DataDir:    a.dataDir(),
 		Privileged: a.Privileged,
+		WebRunner:  a.WebRunner,
 	}
 	mode := *discovery
 	if *skipPing && mode == nmap.DiscoveryAuto {
@@ -284,6 +298,10 @@ func (a *App) scan(ctx context.Context, args []string) int {
 	}
 	if login != nil && *pingOnly {
 		fmt.Fprintln(a.Stderr, "--ping-only doesn't log in, drop --ssh-user")
+		return ExitUsage
+	}
+	if web && *pingOnly {
+		fmt.Fprintln(a.Stderr, "--ping-only doesn't scan ports, so there are no web servers to test, drop --web")
 		return ExitUsage
 	}
 	onEvent := a.progress
@@ -304,6 +322,9 @@ func (a *App) scan(ctx context.Context, args []string) int {
 		Workers:   *workers,
 		Timeout:   *timeout,
 		Login:     login,
+		Web:       web,
+		WebFuzz:   *webFuzz,
+		WebZAP:    *webZAP,
 	}, onEvent)
 	if live != nil {
 		live.finish()
@@ -324,7 +345,7 @@ func (a *App) scan(ctx context.Context, args []string) int {
 		return ExitError
 	}
 	if !*noSave {
-		a.saveScan(ctx, "cli", targets, rep, err, scanSettings{Target: strings.Join(specs, ", "), Ports: portSpec, SkipPing: mode == nmap.DiscoveryOff, Discovery: mode, UDP: *udp && !*pingOnly, PingOnly: *pingOnly, Workers: *workers, Timeout: timeout.String(), SSHUser: strings.TrimSpace(*sshUser)}, keep)
+		a.saveScan(ctx, "cli", targets, rep, err, scanSettings{Target: strings.Join(specs, ", "), Ports: portSpec, SkipPing: mode == nmap.DiscoveryOff, Discovery: mode, UDP: *udp && !*pingOnly, PingOnly: *pingOnly, Workers: *workers, Timeout: timeout.String(), SSHUser: strings.TrimSpace(*sshUser), Web: web, WebFuzz: *webFuzz, WebZAP: *webZAP}, keep)
 	}
 	if ctx.Err() != nil {
 		return ExitError
@@ -376,6 +397,9 @@ type scanSettings struct {
 	SSHUser   string `json:"ssh_user,omitempty"` // never the password
 	WiFi      bool   `json:"wifi,omitempty"`
 	SSIDs     string `json:"ssids,omitempty"`
+	Web       bool   `json:"web,omitempty"`
+	WebFuzz   bool   `json:"web_fuzz,omitempty"`
+	WebZAP    bool   `json:"web_zap,omitempty"`
 }
 
 // saveScan saves the scan to the history and says what changed since the
@@ -1082,6 +1106,8 @@ func (a *App) progress(ev engine.Event) {
 		if ev.Count > 0 {
 			fmt.Fprintf(a.Stderr, "Running %d %s...\n", ev.Count, plural(ev.Count, "check", "checks"))
 		}
+	case engine.WebTests:
+		fmt.Fprintf(a.Stderr, "%s...\n", ev.Progress.Task)
 	case engine.ScanDone:
 		fmt.Fprintf(a.Stderr, "Done at %s.\n\n", time.Now().Format("15:04:05"))
 	}

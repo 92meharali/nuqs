@@ -25,6 +25,7 @@ import (
 	"github.com/nuqs-org/nuqs/internal/model"
 	"github.com/nuqs-org/nuqs/internal/nmap"
 	"github.com/nuqs-org/nuqs/internal/target"
+	"github.com/nuqs-org/nuqs/internal/webscan"
 	"github.com/nuqs-org/nuqs/internal/wifi"
 )
 
@@ -95,6 +96,14 @@ type ScanRequest struct {
 	// SSIDs are the Wi-Fi network names (or BSSIDs) to check, separated by
 	// commas. Empty means the network this computer is connected to.
 	SSIDs string `json:"ssids,omitempty"`
+	// Web tests every web server the scan finds with Nuclei's safe templates.
+	Web bool `json:"web,omitempty"`
+	// WebFuzz also crawls the sites with Katana and fuzzes the links with
+	// Nuclei. It sends attacks, so it can change data in the app. Turns on Web.
+	WebFuzz bool `json:"web_fuzz,omitempty"`
+	// WebZAP also runs OWASP ZAP's crawl and active scan in Docker. It sends
+	// attacks too, and takes the longest. Turns on Web.
+	WebZAP bool `json:"web_zap,omitempty"`
 }
 
 // ValidatedScan holds cleaned, checked scan settings ready to run.
@@ -114,6 +123,11 @@ type ValidatedScan struct {
 	// WiFi is a Wi-Fi scan of the networks in SSIDs, see ScanRequest.
 	WiFi  bool
 	SSIDs []string
+	// Web, WebFuzz and WebZAP are the web tests, see ScanRequest. WebFuzz
+	// and WebZAP always come with Web.
+	Web     bool
+	WebFuzz bool
+	WebZAP  bool
 }
 
 // Service runs Nuqs actions using a shared scanner, check list and target policy.
@@ -143,6 +157,9 @@ type Service struct {
 	// WiFiScan lists the Wi-Fi networks this computer hears. Nil means
 	// wifi.Scan with the real iw or system_profiler. Tests replace it.
 	WiFiScan func(ctx context.Context) (wifi.Result, error)
+	// WebRunner runs Nuclei, Katana and Docker for the web tests. Nil
+	// means the real programs. Tests replace it.
+	WebRunner webscan.Runner
 
 	cves    cveCache                // the CVE data, read again only when the file changes
 	distros map[string]*distroCache // distro feeds, the same way
@@ -355,6 +372,11 @@ func (s *Service) ValidateScan(req ScanRequest) (ValidatedScan, error) {
 		return ValidatedScan{}, err
 	}
 
+	web := req.Web || req.WebFuzz || req.WebZAP
+	if web && req.PingOnly {
+		return ValidatedScan{}, &ValidationError{Message: "Web tests need open ports, so they can't run with host discovery only."}
+	}
+
 	var login *hostinfo.Creds
 	user := strings.TrimSpace(req.SSHUser)
 	switch {
@@ -381,6 +403,9 @@ func (s *Service) ValidateScan(req ScanRequest) (ValidatedScan, error) {
 		PingOnly:     req.PingOnly,
 		Workers:      workers,
 		Timeout:      timeout,
+		Web:          web,
+		WebFuzz:      req.WebFuzz,
+		WebZAP:       req.WebZAP,
 	}, nil
 }
 
@@ -402,6 +427,19 @@ func (s *Service) RunValidated(ctx context.Context, scan ValidatedScan, onEvent 
 	if s.NewRunner != nil {
 		runner = s.NewRunner()
 	}
+	// With web tests the scan isn't done when the checks are, so the
+	// engine's ScanDone waits until the web tests have run.
+	web := scan.Web && !scan.PingOnly
+	events, sawDone := onEvent, false
+	if web && onEvent != nil {
+		events = func(ev engine.Event) {
+			if ev.Kind == engine.ScanDone {
+				sawDone = true
+				return
+			}
+			onEvent(ev)
+		}
+	}
 	eng := &engine.Engine{
 		Scanner: nmapScanner{nmap.Scanner{
 			Runner: runner,
@@ -419,7 +457,7 @@ func (s *Service) RunValidated(ctx context.Context, scan ValidatedScan, onEvent 
 		Checks:       s.Checks(),
 		Workers:      scan.Workers,
 		CheckTimeout: scan.Timeout,
-		OnEvent:      onEvent,
+		OnEvent:      events,
 	}
 	rep, err := eng.Run(ctx, scan.Targets)
 	if rep != nil && scan.Login != nil && err == nil {
@@ -428,7 +466,27 @@ func (s *Service) RunValidated(ctx context.Context, scan ValidatedScan, onEvent 
 	if rep != nil {
 		s.addCVEs(rep)
 	}
+	if rep != nil && web && err == nil {
+		s.webTests(ctx, rep, scan, onEvent)
+		rep.Finished = time.Now()
+	}
+	if sawDone && rep != nil {
+		onEvent(engine.Event{Kind: engine.ScanDone, Count: len(rep.Findings)})
+	}
 	return rep, err
+}
+
+// webTests runs the web tests on the web servers the scan found and adds
+// what they find to the report. They run after CVE matching, so a CVE that
+// Nuclei proves turns that CVE finding confirmed.
+func (s *Service) webTests(ctx context.Context, rep *engine.Report, scan ValidatedScan, onEvent func(engine.Event)) {
+	sc := webscan.Scanner{Runner: s.WebRunner, Options: webscan.Options{Fuzz: scan.WebFuzz, ZAP: scan.WebZAP}}
+	if onEvent != nil {
+		sc.Progress = func(step string) {
+			onEvent(engine.Event{Kind: engine.WebTests, Progress: engine.ScannerProgress{Task: step}})
+		}
+	}
+	webscan.Merge(rep, sc.Run(ctx, rep.Hosts, scan.Targets))
 }
 
 // nmapScanner lets the engine follow Nmap's own progress while it runs.

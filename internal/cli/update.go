@@ -1,4 +1,4 @@
-// "nuqs update" downloads the CVE data, "nuqs rematch" checks old scans against it.
+// "nuqs update" downloads the CVE data and Nuclei templates, "nuqs rematch" checks old scans against it.
 
 package cli
 
@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/nuqs-org/nuqs/internal/advisory"
 	"github.com/nuqs-org/nuqs/internal/store"
 	"github.com/nuqs-org/nuqs/internal/tools"
+	"github.com/nuqs-org/nuqs/internal/webscan"
 )
 
 // update downloads the picked data feeds: by default every CVE for the
@@ -156,10 +158,32 @@ func (a *App) update(ctx context.Context, args []string) int {
 			fmt.Fprintf(a.Stdout, "%s: %d advisories.\n", f.Name, db.Sources[id].Count)
 		}
 	}
+	if *from == "" {
+		a.updateTemplates(ctx)
+	}
 	if *noRematch {
 		return ExitOK
 	}
 	return a.retroScan(st, db)
+}
+
+// updateTemplates refreshes Nuclei's templates when Nuclei is installed.
+// Web tests never update them during a scan, so results only change when
+// you run nuqs update. A failure is only a warning, the CVE data is in.
+func (a *App) updateTemplates(ctx context.Context) {
+	r := a.WebRunner
+	if r == nil {
+		r = webscan.ExecRunner{}
+	}
+	if _, err := r.LookPath("nuclei"); err != nil {
+		return
+	}
+	fmt.Fprintln(a.Stderr, "Updating Nuclei's templates for web tests...")
+	if err := r.Run(ctx, "nuclei", []string{"-update-templates", "-silent", "-nc"}, strings.NewReader(""), io.Discard); err != nil {
+		fmt.Fprintln(a.Stderr, "warning: couldn't update Nuclei's templates:", err)
+		return
+	}
+	fmt.Fprintln(a.Stdout, "Nuclei's templates updated.")
 }
 
 // rematch runs retro-scan on its own.

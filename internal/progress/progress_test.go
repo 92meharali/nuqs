@@ -200,3 +200,23 @@ func TestWiFi(t *testing.T) {
 		t.Errorf("got %q %v", tr.Step(), tr.Percent())
 	}
 }
+
+func TestWebTests(t *testing.T) {
+	tr := New(t0)
+	tr.Add(engine.Event{Kind: engine.DiscoveryDone, Count: 1}, t0.Add(10*time.Second))
+	tr.Add(engine.Event{Kind: engine.ChecksStarted, Count: 2}, t0.Add(10*time.Second))
+	tr.Add(engine.Event{Kind: engine.CheckDone}, t0.Add(11*time.Second))
+	tr.Add(engine.Event{Kind: engine.CheckDone}, t0.Add(12*time.Second))
+	tr.Add(engine.Event{Kind: engine.WebTests, Progress: engine.ScannerProgress{Task: "Testing 1 web server with Nuclei"}}, t0.Add(13*time.Second))
+	if tr.Step() != "Testing 1 web server with Nuclei" || tr.Remaining(t0.Add(14*time.Second)) != "" || tr.Percent() != 99 {
+		t.Errorf("web tests: %q %q %v", tr.Step(), tr.Remaining(t0.Add(14*time.Second)), tr.Percent())
+	}
+	tr.Add(engine.Event{Kind: engine.CheckDone}, t0.Add(20*time.Second))
+	if tr.Step() != "Testing 1 web server with Nuclei" {
+		t.Errorf("a late check event must not replace the web step: %q", tr.Step())
+	}
+	tr.Add(engine.Event{Kind: engine.ScanDone}, t0.Add(30*time.Second))
+	if tr.Percent() != 100 || tr.Step() != "Writing the report" {
+		t.Errorf("done: %v %q", tr.Percent(), tr.Step())
+	}
+}

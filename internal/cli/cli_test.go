@@ -61,6 +61,7 @@ func newApp(t *testing.T, r *fakeRunner) (*App, *bytes.Buffer, *bytes.Buffer) {
 		Checks:     func() []check.Check { return []check.Check{telnet.Check{}} },
 		DataDir:    t.TempDir(), // never the real history
 		Privileged: func() bool { return false },
+		WebRunner:  &fakeWeb{}, // no web tools installed, never the real ones
 	}, &out, &errOut
 }
 

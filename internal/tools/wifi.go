@@ -47,8 +47,8 @@ func missingTool(err error) error {
 // scope is the network this computer is on.
 func (s *Service) validateWiFi(req ScanRequest) (ValidatedScan, error) {
 	if strings.TrimSpace(req.Target) != "" || strings.TrimSpace(req.Ports) != "" || req.TopPorts != 0 ||
-		req.UDP || req.PingOnly || strings.TrimSpace(req.SSHUser) != "" {
-		return ValidatedScan{}, &ValidationError{Message: "A Wi-Fi scan only takes network names, leave the target, ports, UDP and SSH settings empty."}
+		req.UDP || req.PingOnly || strings.TrimSpace(req.SSHUser) != "" || req.Web || req.WebFuzz || req.WebZAP {
+		return ValidatedScan{}, &ValidationError{Message: "A Wi-Fi scan only takes network names, leave the target, ports, UDP, SSH and web test settings empty."}
 	}
 	var names []string
 	for _, n := range strings.Split(req.SSIDs, ",") {

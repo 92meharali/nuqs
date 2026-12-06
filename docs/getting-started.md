@@ -45,6 +45,9 @@ Flags can go before or after the targets.
 | `--ping-only` | Only find which hosts are up, don't scan ports |
 | `--wifi` | Check Wi-Fi networks instead of hosts, see [Wi-Fi networks](#wi-fi-networks) |
 | `--ssid Home,Home-5G` | With `--wifi`, the networks to check (default: the one this computer is on) |
+| `--web` | Also test every web server found, see [Web apps](#web-apps) |
+| `--web-fuzz` | Also crawl the sites and fuzz them for injection bugs, sends attacks |
+| `--web-zap` | Also run OWASP ZAP's active scan in Docker, sends attacks |
 | `--json` | Print the report as JSON instead of text |
 | `--workers 10` | How many checks run at the same time |
 | `--timeout 30s` | Max time for one check |
@@ -193,6 +196,36 @@ In the web UI it's the **Credentials** section of a new scan.
 To try it, the CVE lab has a Debian 12.0 with old packages on port 13023 (user `lab`, password `lab`), see the top of `lab/cve/docker-compose.yml`.
 
 In the web UI, CVE findings say **known exploited** when attackers are using them, the Vulnerabilities tab can show only known exploited ones, only CVEs or only checks (the Type filter), the Check library shows how fresh the CVE data is, with a **Check saved scans again** button for retro-scan, and the **CVE library** lists every downloaded CVE, searchable by ID, product or description, with severity, known exploited and sort filters.
+
+## Web apps
+
+Nmap only says a web server is there. `--web` tests what's on it:
+
+```bash
+./nuqs scan --web shop.example.com             # known problems, safe to run
+./nuqs scan --web-fuzz shop.example.com        # also crawl and fuzz for XSS, SQL injection and more
+./nuqs scan --web-zap shop.example.com         # also OWASP ZAP's crawl and active scan
+./nuqs scan --web-fuzz --web-zap 10.0.0.5      # everything
+```
+
+| Level | Tool | What it does | Needs |
+|---|---|---|---|
+| `--web` | [Nuclei](https://github.com/projectdiscovery/nuclei) | Known CVEs, exposed files like `.git` and `.env`, default logins, admin panels, misconfigurations. Leaves out anything that can break or change the site | `nuclei` |
+| `--web-fuzz` | [Katana](https://github.com/projectdiscovery/katana) and Nuclei | Crawls each site three clicks deep, then fuzzes every link with parameters for XSS, SQL injection, SSRF and more | `nuclei` and `katana` |
+| `--web-zap` | [OWASP ZAP](https://www.zaproxy.org) | Crawls each site and runs ZAP's full active scan, the deepest test | Docker |
+
+Install them with `brew install nuclei katana` on macOS, or `go install` from their pages. ZAP runs from the `zaproxy/zap-stable` image, Docker downloads it the first time, and it's big. `nuqs update` also updates Nuclei's templates, scans never do it on their own, so results only change when you update.
+
+- **Fuzzing and ZAP send real attacks.** They submit forms and can add, change or delete data in the app. Only run them on apps you own, ideally a test copy.
+- **Scope.** The tools only get the web servers this scan found, and crawled links to any other host are dropped. Nuclei's out-of-band callbacks are off, so nothing is sent to outside servers. That also means blind bugs that need a callback, like blind SSRF, aren't found.
+- **Host names.** Scan a site by its name (`shop.example.com`, not its IP) when it has one. Many servers only show the real site on the right name.
+- **Time.** `--web` takes a few minutes. `--web-fuzz` crawls each site for up to 3 minutes, then fuzzes up to 500 links, so it depends on the site. `--web-zap` takes up to about an hour. The progress line says which tool is running.
+- **Findings** use the tool's rule as their check, like `nuclei-git-config` or `zap-40012`, and say where it matched. ZAP's findings below high confidence are **inferred**. A missing tool is listed under "Checks that could not finish", the rest of the scan still works.
+- **Docker.** On Linux ZAP uses the host's network, so it reaches everything this computer can. With Docker Desktop or Colima, targets on 127.0.0.1 are reached through `host.docker.internal`.
+
+The JSON API takes the same as `"web"`, `"web_fuzz"` and `"web_zap"` in a scan's settings, and the `web` scan type is a web app scan.
+
+To try it, `lab/web/docker-compose.yml` runs OWASP Juice Shop, a shop full of web bugs on purpose, on 127.0.0.1:13000. The commands are at the top of the file.
 
 ## Wi-Fi networks
 

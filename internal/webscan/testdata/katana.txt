@@ -1,0 +1,10 @@
+http://127.0.0.1:18080/
+http://127.0.0.1:18080/search?q=shoes
+http://127.0.0.1:18080/search?q=shoes
+http://127.0.0.1:18080/item?id=7&color=red
+https://127.0.0.1:18080/item?id=7
+http://127.0.0.1:9999/other?x=1
+http://evil.example.com/?a=1
+mailto:someone@example.com?subject=x
+://bad url?x
+https://shop.example.com/cart?add=1

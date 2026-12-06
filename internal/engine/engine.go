@@ -70,6 +70,7 @@ const (
 	HostFound        EventKind = "host_found"     // Discovered is the newly discovered host
 	ChecksStarted    EventKind = "checks_started" // Count = total checks scheduled so far
 	CheckDone        EventKind = "check_done"     // one check finished on one service
+	WebTests         EventKind = "web_tests"      // Progress.Task = which web test is running, after the checks
 	ScanDone         EventKind = "scan_done"
 )
 

@@ -1,0 +1,152 @@
+{
+	"@programName": "ZAP",
+	"@version": "2.17.0",
+	"@generated": "Sun, 6 Dec 2026 18:00:00",
+	"created": "2026-12-06T18:00:00Z",
+	"site":[
+		{
+			"@name": "http://host.docker.internal:18080",
+			"@host": "host.docker.internal",
+			"@port": "18080",
+			"@ssl": "false",
+			"alerts": [
+				{
+					"pluginid": "40012",
+					"alertRef": "40012",
+					"alert": "Cross Site Scripting (Reflected)",
+					"name": "Cross Site Scripting (Reflected)",
+					"riskcode": "3",
+					"confidence": "2",
+					"riskdesc": "High (Medium)",
+					"desc": "<p>Cross-site Scripting (XSS) is an attack technique that involves echoing attacker-supplied code into a user&#39;s browser instance.</p>",
+					"instances":[
+						{
+							"id": "1",
+							"uri": "http://host.docker.internal:18080/search?q=%3Cscript%3E",
+							"nodeName": "http://host.docker.internal:18080/search (q)",
+							"method": "GET",
+							"param": "q",
+							"attack": "<script>alert(1)</script>",
+							"evidence": "<script>alert(1)</script>",
+							"otherinfo": ""
+						},
+						{
+							"id": "2",
+							"uri": "http://host.docker.internal:18080/feedback",
+							"nodeName": "http://host.docker.internal:18080/feedback ()(comment)",
+							"method": "POST",
+							"param": "comment",
+							"attack": "<script>alert(1)</script>",
+							"evidence": "",
+							"otherinfo": ""
+						}
+					],
+					"count": "2",
+					"systemic": false,
+					"solution": "<p>Encode all output.</p><p>Validate all input.</p>",
+					"otherinfo": "",
+					"reference": "<p>https://owasp.org/www-community/attacks/xss/</p>",
+					"cweid": "79",
+					"wascid": "8",
+					"sourceid": "1"
+				},
+				{
+					"pluginid": "10038",
+					"alertRef": "10038-1",
+					"alert": "Content Security Policy (CSP) Header Not Set",
+					"name": "Content Security Policy (CSP) Header Not Set",
+					"riskcode": "2",
+					"confidence": "3",
+					"riskdesc": "Medium (High)",
+					"desc": "<p>No CSP.</p>",
+					"instances":[
+						{
+							"id": "3",
+							"uri": "http://host.docker.internal:18080/",
+							"nodeName": "http://host.docker.internal:18080/",
+							"method": "GET",
+							"param": "",
+							"attack": "",
+							"evidence": "",
+							"otherinfo": ""
+						}
+					],
+					"count": "1",
+					"systemic": true,
+					"solution": "",
+					"otherinfo": "",
+					"reference": "",
+					"cweid": "693",
+					"wascid": "15",
+					"sourceid": "1"
+				},
+				{
+					"pluginid": "10021",
+					"alertRef": "10021",
+					"alert": "Marked as a false positive",
+					"name": "Marked as a false positive",
+					"riskcode": "1",
+					"confidence": "0",
+					"riskdesc": "Low (False Positive)",
+					"desc": "",
+					"instances":[
+						{
+							"id": "4",
+							"uri": "http://host.docker.internal:18080/",
+							"method": "GET",
+							"param": "",
+							"attack": "",
+							"evidence": "",
+							"otherinfo": ""
+						}
+					],
+					"count": "1",
+					"systemic": false,
+					"solution": "",
+					"otherinfo": "",
+					"reference": "",
+					"cweid": "0",
+					"wascid": "0",
+					"sourceid": "1"
+				}
+			]
+		},
+		{
+			"@name": "https://www.google.com",
+			"@host": "www.google.com",
+			"@port": "443",
+			"@ssl": "true",
+			"alerts": [
+				{
+					"pluginid": "10020",
+					"alertRef": "10020-1",
+					"alert": "Out of scope",
+					"name": "Out of scope",
+					"riskcode": "2",
+					"confidence": "2",
+					"riskdesc": "Medium (Medium)",
+					"desc": "",
+					"instances":[
+						{
+							"id": "5",
+							"uri": "https://www.google.com/",
+							"method": "GET",
+							"param": "",
+							"attack": "",
+							"evidence": "",
+							"otherinfo": ""
+						}
+					],
+					"count": "1",
+					"systemic": false,
+					"solution": "",
+					"otherinfo": "",
+					"reference": "",
+					"cweid": "0",
+					"wascid": "0",
+					"sourceid": "1"
+				}
+			]
+		}
+	]
+}
